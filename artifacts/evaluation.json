@@ -1,0 +1,64 @@
+{
+  "test_seeds": [
+    100000,
+    100199
+  ],
+  "policies": {
+    "random": {
+      "episodes": 200,
+      "return_mean": -52.2813000000001,
+      "return_std": 26.698946277147368,
+      "legacy_return_mean": 266.115,
+      "success_rate": 0.915,
+      "steps_mean": 315.555,
+      "steps_to_balance_median": 294.0,
+      "start_gini_mean": 0.876216,
+      "final_gini_mean": 0.003952,
+      "final_std_mean": 0.026248479616006504,
+      "final_share_below_mean": 0.004200000000000001,
+      "final_imbalance_mean": 0.105
+    },
+    "even_split": {
+      "episodes": 200,
+      "return_mean": -16.926699999999983,
+      "return_std": 6.1802143255715665,
+      "legacy_return_mean": 92.915,
+      "success_rate": 1.0,
+      "steps_mean": 92.915,
+      "steps_to_balance_median": 89.5,
+      "start_gini_mean": 0.876216,
+      "final_gini_mean": 0.0,
+      "final_std_mean": 0.0,
+      "final_share_below_mean": 0.0,
+      "final_imbalance_mean": 0.0
+    },
+    "neediest_first": {
+      "episodes": 200,
+      "return_mean": -7.470199999999993,
+      "return_std": 1.8729078888188797,
+      "legacy_return_mean": 43.43,
+      "success_rate": 1.0,
+      "steps_mean": 43.43,
+      "steps_to_balance_median": 42.0,
+      "start_gini_mean": 0.876216,
+      "final_gini_mean": 0.0,
+      "final_std_mean": 0.0,
+      "final_share_below_mean": 0.0,
+      "final_imbalance_mean": 0.0
+    },
+    "agent_ppo": {
+      "episodes": 200,
+      "return_mean": -20.800299999999957,
+      "return_std": 60.88795445660802,
+      "legacy_return_mean": 71.495,
+      "success_rate": 0.965,
+      "steps_mean": 76.495,
+      "steps_to_balance_median": 61.0,
+      "start_gini_mean": 0.876216,
+      "final_gini_mean": 0.027264,
+      "final_std_mean": 0.15731452867901263,
+      "final_share_below_mean": 0.0252,
+      "final_imbalance_mean": 1.165
+    }
+  }
+}
