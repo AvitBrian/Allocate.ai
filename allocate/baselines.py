@@ -10,8 +10,9 @@ from allocate.env import DOWN, LEFT, REDISTRIBUTE, RIGHT, UP, split_evenly
 
 
 def _decode(obs: np.ndarray, resources: int) -> tuple[np.ndarray, tuple[int, int]]:
-    fair_share = resources / obs[0].size
-    counts = np.rint(np.asarray(obs[0], dtype=np.float64) * fair_share).astype(np.int64)
+    """Units per school and the agent's position; the observation holds resources in fair shares."""
+    units_per_share = resources / obs[0].size
+    counts = np.rint(np.asarray(obs[0], dtype=np.float64) * units_per_share).astype(np.int64)
     x, y = np.argwhere(obs[1] > 0.5)[0]
     return counts, (int(x), int(y))
 
@@ -68,7 +69,9 @@ class EvenSplitPolicy:
 
 def _spread(counts: np.ndarray) -> int:
     """The imbalance times the number of schools, in whole numbers, so ties compare exactly."""
-    return int(np.abs(counts.astype(np.int64) * counts.size - int(counts.sum())).sum())
+    total = int(counts.sum())
+    scaled = counts.astype(np.int64) * counts.size
+    return int(np.abs(scaled - total).sum())
 
 
 class NeediestFirstPolicy:
@@ -88,14 +91,13 @@ class NeediestFirstPolicy:
     def reset(self) -> None:
         self.goal = None
 
-    def _target(self, counts: np.ndarray, pos: tuple[int, int], pick) -> tuple[int, int]:
-        """Nearest first on ties."""
-        value = pick(counts)
+    def _target(self, counts: np.ndarray, pos: tuple[int, int], value: int) -> tuple[int, int]:
+        """The school holding `value` that is nearest to `pos`; the first in row order on ties."""
         candidates = [tuple(int(v) for v in c) for c in np.argwhere(counts == value)]
         return min(candidates, key=lambda c: (abs(c[0] - pos[0]) + abs(c[1] - pos[1]), c))
 
-    def predict(self, obs, deterministic: bool = True):
-        counts, pos = _decode(obs, self.resources)
+    def _best_action(self, counts: np.ndarray, pos: tuple[int, int]) -> Optional[int]:
+        """The action that lowers the imbalance most, or None when no action lowers it."""
         before = _spread(counts)
         moves = {
             UP: (pos[0] - 1, pos[1]),
@@ -111,13 +113,29 @@ class NeediestFirstPolicy:
             gain = before - _spread(split_evenly(counts, new_pos))
             if gain > best_gain:
                 best_action, best_gain = action, gain
-        if best_action is not None:
+        return best_action
+
+    def _choose_goal(self, counts: np.ndarray, pos: tuple[int, int]) -> tuple[int, int]:
+        """The poorest school when standing on a spare unit, otherwise the richest one."""
+        upper_share = np.ceil(float(counts.mean()))
+        # Units above the fair share rounded up are spare; once no school is above it, a school at it has one too
+        if counts.max() > upper_share:
+            spare_above = upper_share
+        else:
+            spare_above = upper_share - 1
+        if counts[pos] > spare_above:
+            return self._target(counts, pos, counts.min())
+        return self._target(counts, pos, counts.max())
+
+    def predict(self, obs, deterministic: bool = True):
+        counts, pos = _decode(obs, self.resources)
+        action = self._best_action(counts, pos)
+        if action is not None:
             self.goal = None
-            return best_action, None
+            return action, None
 
         # Nothing helps right now: carry a spare unit to the neediest school, or fetch one
         fair = float(counts.mean())
         if self.goal is None or self.goal == pos or fair.is_integer():
-            spare = np.ceil(fair) if counts.max() > np.ceil(fair) else np.ceil(fair) - 1
-            self.goal = self._target(counts, pos, np.min if counts[pos] > spare else np.max)
+            self.goal = self._choose_goal(counts, pos)
         return _step_towards(pos, self.goal), None
