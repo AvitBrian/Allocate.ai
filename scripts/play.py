@@ -52,7 +52,8 @@ def ask(question, default, cast=int, valid=lambda value: True):
     while True:
         answer = input(f"{question} [{default}]: ").strip()
         try:
-            value = cast(answer) if answer else default
+            # Enter keeps the default shown in brackets, read the same way as a typed answer
+            value = cast(answer or str(default))
         except ValueError:
             value = None
         if value is not None and valid(value):
