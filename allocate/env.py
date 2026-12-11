@@ -12,6 +12,7 @@ ACTION_NAMES = ["up", "down", "left", "right", "redistribute"]
 
 
 def get_neighbors(x: int, y: int, grid_size: int) -> list[tuple[int, int]]:
+    """Schools above, below, left and right of (x, y), in that order; `split_evenly` relies on the order."""
     neighbors = []
     if x > 0:
         neighbors.append((x - 1, y))
@@ -108,7 +109,6 @@ class ResourceAllocationEnv(gym.Env):
         super().reset(seed=seed)
         options = options or {}
         rng = self.np_random
-        cells = [(i, j) for i in range(self.grid_size) for j in range(self.grid_size)]
 
         if "state" in options:
             state = np.asarray(options["state"], dtype=np.int64)
@@ -116,26 +116,7 @@ class ResourceAllocationEnv(gym.Env):
                 raise ValueError("options['state'] must be a non-negative grid of shape (grid_size, grid_size)")
             self.state = state.copy()
         else:
-            self.state = np.zeros((self.grid_size, self.grid_size), dtype=np.int64)
-
-            # Create clusters of high-resource and low-resource areas
-            picks = rng.choice(len(cells), size=max(1, self.grid_size // 2), replace=False)
-            high_resource_schools = [cells[k] for k in picks]
-            remaining_resources = self.resources
-
-            for school in high_resource_schools:
-                if remaining_resources <= 0:
-                    break
-                cap = max(1, min(remaining_resources, self.resources // 4))
-                allocation = int(rng.integers(1, cap + 1))
-                self.state[school] = allocation
-                remaining_resources -= allocation
-
-            while remaining_resources > 0:
-                i, j = cells[int(rng.integers(len(cells)))]
-                allocation = int(rng.integers(1, remaining_resources + 1))
-                self.state[i, j] += allocation
-                remaining_resources -= allocation
+            self.state = self._random_start(rng)
 
         if "agent_pos" in options:
             x, y = (int(v) for v in options["agent_pos"])
@@ -143,7 +124,10 @@ class ResourceAllocationEnv(gym.Env):
                 raise ValueError("options['agent_pos'] is outside the grid")
             self.agent_pos = [x, y]
         else:
-            self.agent_pos = [int(rng.integers(self.grid_size)), int(rng.integers(self.grid_size))]
+            # Drawn after the grid; changing the order of draws changes every seeded start
+            row = int(rng.integers(self.grid_size))
+            col = int(rng.integers(self.grid_size))
+            self.agent_pos = [row, col]
         self.steps = 0
         self.redistributed = False
         # Total used to scale observations to fair shares; equals `resources` unless options["state"] was given.
@@ -152,6 +136,31 @@ class ResourceAllocationEnv(gym.Env):
         if self.render_mode == "human":
             self.render()
         return self._get_obs(), self._get_info()
+
+    def _random_start(self, rng: np.random.Generator) -> np.ndarray:
+        """A few schools get up to a quarter of the resources each; the rest lands on random schools."""
+        state = np.zeros((self.grid_size, self.grid_size), dtype=np.int64)
+        cells = [(i, j) for i in range(self.grid_size) for j in range(self.grid_size)]
+
+        # Create clusters of high-resource and low-resource areas
+        picks = rng.choice(len(cells), size=max(1, self.grid_size // 2), replace=False)
+        high_resource_schools = [cells[k] for k in picks]
+        remaining_resources = self.resources
+
+        for school in high_resource_schools:
+            if remaining_resources <= 0:
+                break
+            cap = max(1, min(remaining_resources, self.resources // 4))
+            allocation = int(rng.integers(1, cap + 1))
+            state[school] = allocation
+            remaining_resources -= allocation
+
+        while remaining_resources > 0:
+            i, j = cells[int(rng.integers(len(cells)))]
+            allocation = int(rng.integers(1, remaining_resources + 1))
+            state[i, j] += allocation
+            remaining_resources -= allocation
+        return state
 
     def step(self, action):
         if self.state is None:
@@ -188,7 +197,11 @@ class ResourceAllocationEnv(gym.Env):
         if self.reward_mode == "legacy":
             reward = 1.0 if self.redistributed else 0.0
         else:
-            reward = (-self._imbalance() / self._total if self._total > 0 else 0.0) - self.step_cost
+            reward = 0.0
+            if self._total > 0:
+                # Minus the share of all resources still in the wrong school
+                reward = -self._imbalance() / self._total
+            reward -= self.step_cost
 
         if self.render_mode == "human":
             self.render()
@@ -253,10 +266,8 @@ class ResourceAllocationEnv(gym.Env):
         size = self.grid_size * cell
         image = Image.new("RGB", (size, size + 28), (250, 250, 248))
         draw = ImageDraw.Draw(image)
-        try:
-            font = ImageFont.load_default(size=16)
-        except TypeError:
-            font = ImageFont.load_default()
+        # The size argument needs Pillow 10.1, the minimum in requirements.txt
+        font = ImageFont.load_default(size=16)
 
         fair_share = self.state.mean()
         spread = max(1.0, float(np.abs(self.state - fair_share).max()))
@@ -269,12 +280,12 @@ class ResourceAllocationEnv(gym.Env):
                 box = (col * cell, row * cell, (col + 1) * cell - 2, (row + 1) * cell - 2)
                 draw.rectangle(box, fill=colour)
                 text_colour = (255, 255, 255) if t > 0.55 else (30, 30, 30)
-                draw.text((box[0] + cell // 2 - 1, box[1] + cell // 2 - 1), str(value), fill=text_colour,
-                          font=font, anchor="mm")
+                centre = (box[0] + cell // 2 - 1, box[1] + cell // 2 - 1)
+                draw.text(centre, str(value), fill=text_colour, font=font, anchor="mm")
 
         x, y = self.agent_pos
-        draw.rectangle((y * cell + 1, x * cell + 1, (y + 1) * cell - 3, (x + 1) * cell - 3), outline=(17, 17, 17),
-                       width=4)
+        agent_box = (y * cell + 1, x * cell + 1, (y + 1) * cell - 3, (x + 1) * cell - 3)
+        draw.rectangle(agent_box, outline=(17, 17, 17), width=4)
         status = "balanced" if self._check_equitable_distribution() else f"imbalance {self._imbalance():.0f}"
         draw.text((6, size + 6), f"step {self.steps}   {status}", fill=(30, 30, 30), font=font)
         return np.asarray(image)

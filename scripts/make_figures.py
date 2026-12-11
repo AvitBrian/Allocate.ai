@@ -25,6 +25,7 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.ticker import FuncFormatter  # noqa: E402
 
 from allocate.baselines import EvenSplitPolicy, NeediestFirstPolicy, RandomPolicy  # noqa: E402
 from allocate.env import ResourceAllocationEnv  # noqa: E402
@@ -50,13 +51,18 @@ def _style(ax) -> None:
     ax.tick_params(colors=MUTED, labelsize=9)
 
 
-def _save(fig, name: str) -> None:
-    FIGURES.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIGURES / f"{name}.svg", bbox_inches="tight")
+def _save(fig, name: str, figures_dir: Path) -> None:
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    fig.savefig(figures_dir / f"{name}.svg", bbox_inches="tight")
     plt.close(fig)
 
 
-def learning_curves(metrics: dict) -> None:
+def _mean_min_max(values) -> tuple[float, float, float]:
+    values = np.asarray(values)
+    return values.mean(), values.min(), values.max()
+
+
+def learning_curves(metrics: dict, figures_dir: Path = FIGURES) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.2))
     _style(ax)
 
@@ -78,25 +84,32 @@ def learning_curves(metrics: dict) -> None:
 
     ax.set_xlabel("Training steps", color=TEXT, fontsize=10)
     ax.set_ylabel("Mean return, 30 validation episodes", color=TEXT, fontsize=10)
-    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, _: f"{x / 1000:.0f}k"))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x / 1000:.0f}k"))
     ax.legend(frameon=False, fontsize=9, loc="lower right")
     ax.set_title("Learning curves (line: mean over seeds, band: min to max)", loc="left", fontsize=11, color=TEXT)
-    _save(fig, "learning_curves")
+    _save(fig, "learning_curves", figures_dir)
 
 
-def policy_comparison(metrics: dict, evaluation: dict) -> None:
+def policy_comparison(metrics: dict, evaluation: dict, figures_dir: Path = FIGURES) -> None:
+    # One row per policy: label, colour and (mean, min, max) for each panel.
+    # A hand-written policy has one result, so its mean, min and max are the same.
     rows = []
     for name in ("random", "even_split", "neediest_first"):
         s = evaluation["policies"][name]
-        rows.append((LABELS[name], COLOURS["baseline"],
-                     [(s["return_mean"],) * 3, (100 * s["success_rate"],) * 3, (s["steps_mean"],) * 3]))
+        panels = [
+            (s["return_mean"],) * 3,
+            (100 * s["success_rate"],) * 3,
+            (s["steps_mean"],) * 3,
+        ]
+        rows.append((LABELS[name], COLOURS["baseline"], panels))
     for algo, info in metrics["algorithms"].items():
-        def triple(key, scale=1.0, info=info):
-            values = np.array([r["test"][key] for r in info["runs"]]) * scale
-            return values.mean(), values.min(), values.max()
-
-        rows.append((LABELS[algo], COLOURS[algo], [triple("return_mean"), triple("success_rate", 100),
-                                                   triple("steps_mean")]))
+        tests = [r["test"] for r in info["runs"]]
+        panels = [
+            _mean_min_max([t["return_mean"] for t in tests]),
+            _mean_min_max(np.array([t["success_rate"] for t in tests]) * 100),
+            _mean_min_max([t["steps_mean"] for t in tests]),
+        ]
+        rows.append((LABELS[algo], COLOURS[algo], panels))
 
     panels = ["Mean return (higher is better)", "Episodes balanced, % (higher is better)",
               "Steps per episode (lower is better)"]
@@ -117,9 +130,11 @@ def policy_comparison(metrics: dict, evaluation: dict) -> None:
         ax.margins(x=0.18)
     axes[0].set_yticks(y)
     axes[0].set_yticklabels([r[0] for r in rows], fontsize=9, color=TEXT)
-    fig.suptitle(f"{len(range(*evaluation['test_seeds'])) + 1} test episodes; trained agents: mean over seeds, "
-                 "line = min to max", x=0.01, ha="left", fontsize=9, color=MUTED, y=1.04)
-    _save(fig, "policy_comparison")
+    first_seed, last_seed = evaluation["test_seeds"]
+    episodes = last_seed - first_seed + 1
+    fig.suptitle(f"{episodes} test episodes; trained agents: mean over seeds, line = min to max",
+                 x=0.01, ha="left", fontsize=9, color=MUTED, y=1.04)
+    _save(fig, "policy_comparison", figures_dir)
 
 
 def episode_gif(policy, seed: int, path: Path, max_frames: int = 80) -> dict:
@@ -148,24 +163,23 @@ def episode_gif(policy, seed: int, path: Path, max_frames: int = 80) -> dict:
 
 
 def main() -> None:
-    global FIGURES
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--artifacts-dir", type=Path, default=ARTIFACTS)
     parser.add_argument("--figures-dir", type=Path, default=FIGURES)
     args = parser.parse_args()
-    FIGURES = args.figures_dir
+    figures_dir = args.figures_dir
 
     metrics = json.loads((args.artifacts_dir / "metrics.json").read_text())
     evaluation = json.loads((args.artifacts_dir / "evaluation.json").read_text())
-    learning_curves(metrics)
-    policy_comparison(metrics, evaluation)
+    learning_curves(metrics, figures_dir)
+    policy_comparison(metrics, evaluation, figures_dir)
 
     from allocate.training import load_agent
 
     agent = load_agent(args.artifacts_dir / "model.zip", metrics["selected"]["algo"])
-    gif = episode_gif(agent, TEST_SEEDS[0], FIGURES / "episode.gif")
+    gif = episode_gif(agent, TEST_SEEDS[0], figures_dir / "episode.gif")
     print(f"episode.gif: {gif}")
-    print(f"Figures written to {FIGURES}")
+    print(f"Figures written to {figures_dir}")
 
 
 if __name__ == "__main__":
