@@ -2,9 +2,11 @@
 
 A reinforcement-learning environment where an agent moves resources across a grid of schools (5 x 5 by default) until each has a fair share. Trained DQN and PPO agents are compared with simple hand-written policies.
 
-![The trained agent balancing one test grid](docs/figures/episode.gif)
-
 [Try it in the browser](https://avitbrian.github.io/Allocate.ai/): choose the schools and units, run any policy or play it yourself, and compare every policy on the same grid.
+
+![The PPO agent sharing out units on a test grid in the browser version](docs/figures/playground-run.png)
+
+![The outcome of a run, with every policy compared on the same starting grid](docs/figures/playground-outcome.png)
 
 ## Results
 
@@ -30,7 +32,7 @@ Charging PPO a fixed cost for every move while it trains (`--step-cost`) did not
 
 ## Run it
 
-Python 3.9 to 3.12.
+Python 3.10 to 3.12.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
