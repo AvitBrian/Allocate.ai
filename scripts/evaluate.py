@@ -28,7 +28,7 @@ COLUMNS = [
     ("steps_mean", "steps", "{:6.1f}"),
     ("final_gini_mean", "final gini", "{:10.3f}"),
     ("final_share_below_mean", "below fair", "{:10.1%}"),
-    ("legacy_return_mean", "v1 reward", "{:9.1f}"),
+    ("legacy_return_mean", "legacy reward", "{:9.1f}"),
 ]
 
 

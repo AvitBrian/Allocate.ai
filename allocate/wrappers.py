@@ -41,7 +41,7 @@ class CentredPolicy:
         self.name = name
 
     def reset(self) -> None:
-        """Nothing to reset between episodes."""
+        pass
 
     def predict(self, obs, deterministic: bool = True):
         action, state = self.model.predict(agent_centred(obs), deterministic=deterministic)
