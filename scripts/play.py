@@ -62,7 +62,6 @@ def ask(question, default, cast=int, valid=lambda value: True):
 
 
 def fill_in(args, previous=None):
-    """Ask for any setting not given as a flag, offering the last run's answers; without a terminal, use defaults."""
     previous = previous or {}
     prompt = sys.stdin.isatty()
     if prompt and args.policy is None:
@@ -88,8 +87,6 @@ def fill_in(args, previous=None):
 
 
 def whole_numbers(count: int):
-    """A parser for `ask`: exactly `count` whole numbers separated by spaces, otherwise None."""
-
     def parse(text: str) -> Optional[list[int]]:
         words = text.split()
         if len(words) != count:
@@ -100,7 +97,6 @@ def whole_numbers(count: int):
 
 
 def ask_grid(n: int) -> tuple[np.ndarray, tuple[int, int]]:
-    """Each row as n whole numbers, then the agent's starting school."""
     print(f"Type how many units each school starts with, {n} numbers per row, separated by spaces.")
     empty_row = " ".join(["0"] * n)
     while True:
@@ -123,7 +119,6 @@ def settings(args) -> dict:
 
 
 def agent_available(args) -> bool:
-    """The trained agent needs its model file and only knows 5 x 5 grids."""
     return args.model.exists() and args.grid_size == 5
 
 
@@ -192,7 +187,6 @@ def draw(env, title: str) -> None:
 
 
 def run(args, policy, seed, live: bool):
-    """Returns the starting grid and position, the end grid, steps taken and whether it balanced."""
     render_mode = "rgb_array" if args.display == "matplotlib" else None
     env = ResourceAllocationEnv(**settings(args), render_mode=render_mode)
     if args.own:
@@ -232,7 +226,6 @@ def run(args, policy, seed, live: bool):
 
 
 def replay_all(args, start, start_pos) -> list[tuple[str, int, bool]]:
-    """Every policy from the same starting grid, without animation."""
     results = []
     for name in POLICIES:
         if name == args.policy:
