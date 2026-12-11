@@ -1,5 +1,3 @@
-"""Train DQN and PPO agents with Stable-Baselines3 and keep the best checkpoint of each run."""
-
 from __future__ import annotations
 
 import json
@@ -48,7 +46,6 @@ HYPERPARAMS: dict[str, dict[str, Any]] = {
     },
 }
 
-# Default training budget per run (CPU, one thread) and the seeds each algorithm is trained with
 DEFAULT_TIMESTEPS = {"dqn": 150_000, "ppo": 120_000}
 DEFAULT_SEEDS = {"dqn": [0, 1, 2], "ppo": [0, 1, 2, 3, 4]}
 
@@ -71,7 +68,6 @@ def build_agent(algo: str, env: ResourceAllocationEnv, seed: int):
 
 
 def load_agent(path, algo: Optional[str] = None):
-    """Without `algo`, reads it from the metrics.json next to the model."""
     path = Path(path)
     if algo is None:
         metrics = path.parent / "metrics.json"
@@ -91,7 +87,6 @@ def load_agent(path, algo: Optional[str] = None):
 
 
 def _make_eval_callback(run_dir: Path, eval_freq: int, seeds: list[int]):
-    """Every `eval_freq` steps: evaluate on the validation seeds, extend the curve, save the best checkpoint."""
     from stable_baselines3.common.callbacks import BaseCallback
 
     class ValidationCallback(BaseCallback):
@@ -128,8 +123,8 @@ def _make_eval_callback(run_dir: Path, eval_freq: int, seeds: list[int]):
 
 def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Path,
               step_cost: float = 0.0) -> dict[str, Any]:
-    """Also writes the summary to runs_dir/<algo>_seed<seed>/summary.json. `step_cost` only shapes training:
-    validation and test always use the default reward, so runs with different costs compare fairly."""
+    """`step_cost` only shapes training: validation and test always use the default reward,
+    so runs with different costs compare fairly."""
     import torch
 
     torch.set_num_threads(1)
@@ -145,7 +140,6 @@ def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Pa
     model.learn(total_timesteps=timesteps, callback=callback)
     seconds = time.time() - start
     if timesteps % eval_freq != 0:
-        # The last steps fell short of a full evaluation interval: score the final model too
         callback.evaluate()
 
     best_point = max(callback.curve, key=lambda p: p["return_mean"])
@@ -177,7 +171,6 @@ def _environment_settings() -> dict[str, Any]:
 
 
 def _test_stats(runs: list[dict[str, Any]], key: str) -> dict[str, float]:
-    """Mean, std, min and max of one test measure across runs."""
     values = np.array([r["test"][key] for r in runs], dtype=np.float64)
     return {
         "mean": float(values.mean()),
@@ -188,7 +181,6 @@ def _test_stats(runs: list[dict[str, Any]], key: str) -> dict[str, float]:
 
 
 def _algorithm_summary(algo: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Every run of one algorithm: test results across seeds, each run's record and its learning curve."""
     run_records = []
     for r in runs:
         record = {key: r[key] for key in ("seed", "best_timesteps", "validation_return", "train_seconds")}
@@ -212,7 +204,6 @@ def _algorithm_summary(algo: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
-    """Pick the best finished run by validation return; write model.zip and metrics.json to `artifacts_dir`."""
     runs_dir, artifacts_dir = Path(runs_dir), Path(artifacts_dir)
     summaries = [json.loads(p.read_text()) for p in sorted(runs_dir.glob("*/summary.json"))]
     if not summaries:

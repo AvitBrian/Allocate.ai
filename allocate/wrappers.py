@@ -1,5 +1,3 @@
-"""Agent-centred view of the grid, used as the input of the trained agents."""
-
 from __future__ import annotations
 
 import gymnasium as gym
@@ -34,8 +32,6 @@ class AgentCentredObservation(gym.ObservationWrapper):
 
 
 class CentredPolicy:
-    """Lets a trained model take the environment's own observation, like the baselines do."""
-
     def __init__(self, model, name: str = "agent"):
         self.model = model
         self.name = name

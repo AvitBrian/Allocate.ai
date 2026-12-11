@@ -1,4 +1,3 @@
-// The playground: set up a grid, let a policy (or you) share out the units, and see the transfer plan.
 // The environment and policies live in allocate.js, the plan maths in plan.js.
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -41,11 +40,11 @@
   let miniCells = [];
 
   let start = null;      // { grid, agent } the run starts from
-  let before = null;     // stats of the starting grid
+  let before = null;
   let env = null;
   let policy = null;
-  let history = [];      // imbalance after every step, for the trace
-  let shared = [];       // squares that just shared units, outlined on the board
+  let history = [];
+  let shared = [];
   let timer = null;
   let handedOn = 0;      // how many times a unit was passed to a neighbour this run
 
@@ -96,9 +95,6 @@
     };
   }
 
-  // ---- Setting up a grid ----
-
-  // The engine for an n x n grid sharing `total` units. The PPO agent only plays 25 schools.
   function useEngine(side, total) {
     sim = window.Allocate.create(side, total);
     ppo = side === 5 && ppoSpec ? new sim.PPOPolicy(ppoSpec) : null;
@@ -159,7 +155,6 @@
     reset();
   }
 
-  // Put a one-off choice (a random grid, a loaded list) at the top of the starting-grid menu.
   function showStartChoice(value, text) {
     ui.start.querySelector('[value="random"]')?.remove();
     ui.start.querySelector('[value="list"]')?.remove();
@@ -173,8 +168,6 @@
     ui.total.disabled = false;
     setStart(sim.randomStart(sim.rng(seed)));
   }
-
-  // ---- Your own grid: the board becomes inputs, and the total follows what you type ----
 
   function editCell(index, value) {
     start.grid[index] = clamp(value, 0, 999, 0);
@@ -210,8 +203,6 @@
     if (policy) policy.reset();
     return true;
   }
-
-  // ---- A list of places ----
 
   function useList(places, title) {
     const side = Plan.sideFor(places.length);
@@ -263,8 +254,6 @@
     if (value === 'random') reset();
     else setStart(tests[value]);
   }
-
-  // ---- Running ----
 
   function reset() {
     pause();
@@ -329,8 +318,6 @@
     timer = null;
     ui.play.textContent = 'Play';
   }
-
-  // ---- Drawing the board ----
 
   // How strongly to colour a square: white at the fair share, deeper blue above it, red below it.
   function shade(units, fair) {
@@ -449,8 +436,6 @@
     ui.trace.innerHTML = `<line x1="0" y1="70" x2="320" y2="70"/><polyline points="${points.join(' ')}"/>`;
   }
 
-  // ---- The outcome of a run ----
-
   function outcomeText(after, balanced) {
     const squares = sim.N * sim.N;
     const startText = `At the start, ${before.empty} of ${squares} schools had nothing ` +
@@ -510,8 +495,6 @@
     ui.panel.classList.add('is-done');
   }
 
-  // ---- The transfer plan ----
-
   function placeHtml(index) {
     const name = names ? `<span>${escapeHtml(names[index])}</span>` : '';
     return `<span class="place"><span class="code">${label(index)}</span>${name}</span>`;
@@ -519,7 +502,6 @@
 
   const changeAt = (index) => plan.target[index] - start.grid[index];
 
-  // "+4" for a place that receives units, "−4" for one that gives them.
   function signed(change) {
     if (change > 0) return `+${change}`;
     if (change < 0) return `−${-change}`;
@@ -622,14 +604,11 @@
     URL.revokeObjectURL(link.href);
   }
 
-  // ---- Pointing at a row shows it on the small grid ----
-
   function centreOf(cell, box) {
     const rect = cell.getBoundingClientRect();
     return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 };
   }
 
-  // A point `distance` along the line from a to b.
   function along(a, b, distance) {
     const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     return { x: a.x + ((b.x - a.x) / length) * distance, y: a.y + ((b.y - a.y) / length) * distance };
@@ -678,8 +657,6 @@
     }
   }
 
-  // ---- Policy choice ----
-
   function showHint() {
     let why = '';
     if (!ppo && sim.N !== 5) why = ' The PPO agent only plays 25-school grids, the size it was trained on.';
@@ -708,8 +685,6 @@
     event.preventDefault();
     act(action);
   }
-
-  // ---- Start-up ----
 
   async function loadData() {
     const getJson = async (path) => {

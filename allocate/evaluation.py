@@ -1,5 +1,3 @@
-"""Run policies on fixed seeds and summarise the outcome in interpretable numbers."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -28,7 +26,6 @@ def gini(values: np.ndarray) -> float:
 
 
 def grid_outcome(state: np.ndarray) -> dict[str, float]:
-    """share_below: share of schools holding less than the fair share rounded down."""
     fair_share = state.mean()
     return {
         "std": float(state.std()),
@@ -49,7 +46,6 @@ def run_episode(env: ResourceAllocationEnv, policy, seed: int) -> dict[str, Any]
         action, _ = policy.predict(obs, deterministic=True)
         obs, reward, terminated, truncated, info = env.step(int(action))
         total_reward += reward
-        # Legacy reward: +1 whenever the action redistributed (anything except bumping into the edge)
         legacy_reward += 1.0 if info["redistributed"] else 0.0
         steps += 1
     end = grid_outcome(env.state)

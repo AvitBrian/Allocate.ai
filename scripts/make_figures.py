@@ -152,7 +152,6 @@ def episode_gif(policy, seed: int, path: Path, max_frames: int = 80) -> dict:
         frames.append(env.render())
         done = terminated or truncated
     if len(frames) > max_frames:
-        # Keep the start and the end; sample the middle evenly
         keep = np.unique(np.linspace(0, len(frames) - 1, max_frames).round().astype(int))
         frames = [frames[i] for i in keep]
     images = [Image.fromarray(f).convert("P", palette=Image.Palette.ADAPTIVE, colors=32) for f in frames]
