@@ -158,7 +158,6 @@ main { flex: 1 0 auto; padding: 32px 16px 48px; }
 .page__head h1 { font-size: 34px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.15; margin-bottom: 8px; }
 .page__head p { color: var(--muted); margin: 0; }
 
-/* Controls */
 .field { min-width: 0; }
 .field > label { display: block; font-weight: 700; margin-bottom: 4px; }
 .hint { display: block; color: var(--muted); font-size: 12px; margin: 4px 0 0; min-height: 18px; }
@@ -204,7 +203,6 @@ select {
 .choice input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
 .choice input:disabled + label { color: var(--muted); cursor: not-allowed; text-decoration: line-through; }
 
-/* The playground: two equal columns, setup above, board and panel below at the same height */
 .stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 32px; align-items: stretch; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 
@@ -243,7 +241,6 @@ select {
 .swatch.below { background: var(--below); }
 .swatch.agent { background: var(--surface); box-shadow: inset 0 0 0 2px var(--rule); }
 
-/* Panel: a white sheet with a red margin rule, as tall as the board */
 .panel {
   display: flex;
   flex-direction: column;
@@ -308,7 +305,6 @@ tr.is-chosen td { background: var(--subtle); font-weight: 600; }
 }
 #outcome .actions { justify-content: center; flex-wrap: wrap; margin-top: auto; padding-top: 16px; }
 
-/* Results */
 .board-frame { display: grid; grid-template-columns: 18px minmax(0, 1fr); grid-template-rows: 20px auto; gap: 4px; }
 .axis { display: grid; color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; }
 .axis--cols { grid-template-columns: repeat(var(--n, 5), 1fr); align-items: end; padding: 0 2px; }
@@ -370,7 +366,6 @@ tr.is-chosen td { background: var(--subtle); font-weight: 600; }
 .plan__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; }
 .plan__foot .hint { margin: 0; min-height: 0; font-size: 13px; }
 
-/* The arrow drawn on the plan's small grid for the transfer being pointed at */
 .board-wrap { position: relative; }
 .arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .arrows line { stroke: var(--rule); stroke-width: 4; stroke-linecap: round; }
@@ -380,7 +375,6 @@ tr.is-chosen td { background: var(--subtle); font-weight: 600; }
 .cell.ring { box-shadow: inset 0 0 0 4px var(--accent); }
 .cell.ring-to { box-shadow: inset 0 0 0 4px var(--rule); }
 
-/* Theme switch in the masthead */
 .theme {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; margin-left: 4px;
   border: 1px solid var(--border); border-radius: 15px; background: transparent; color: var(--muted);

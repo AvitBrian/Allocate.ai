@@ -18,7 +18,6 @@ def _decode(obs: np.ndarray, resources: int) -> tuple[np.ndarray, tuple[int, int
 
 
 def _step_towards(pos: tuple[int, int], target: tuple[int, int]) -> int:
-    """Rows first on ties."""
     dx, dy = target[0] - pos[0], target[1] - pos[1]
     if abs(dx) >= abs(dy) and dx != 0:
         return DOWN if dx > 0 else UP
@@ -61,7 +60,6 @@ class EvenSplitPolicy:
         _, pos = _decode(obs, self.resources)
         index = self.path.index(pos)
         if not 0 <= index + self.direction < len(self.path):
-            # Reached one end of the sweep: turn around
             self.direction = -self.direction
         target = self.path[index + self.direction]
         return _step_towards(pos, target), None
@@ -92,12 +90,10 @@ class NeediestFirstPolicy:
         self.goal = None
 
     def _target(self, counts: np.ndarray, pos: tuple[int, int], value: int) -> tuple[int, int]:
-        """The school holding `value` that is nearest to `pos`; the first in row order on ties."""
         candidates = [tuple(int(v) for v in c) for c in np.argwhere(counts == value)]
         return min(candidates, key=lambda c: (abs(c[0] - pos[0]) + abs(c[1] - pos[1]), c))
 
     def _best_action(self, counts: np.ndarray, pos: tuple[int, int]) -> Optional[int]:
-        """The action that lowers the imbalance most, or None when no action lowers it."""
         before = _spread(counts)
         moves = {
             UP: (pos[0] - 1, pos[1]),
@@ -116,7 +112,6 @@ class NeediestFirstPolicy:
         return best_action
 
     def _choose_goal(self, counts: np.ndarray, pos: tuple[int, int]) -> tuple[int, int]:
-        """The poorest school when standing on a spare unit, otherwise the richest one."""
         upper_share = np.ceil(float(counts.mean()))
         # Units above the fair share rounded up are spare; once no school is above it, a school at it has one too
         if counts.max() > upper_share:
@@ -134,7 +129,6 @@ class NeediestFirstPolicy:
             self.goal = None
             return action, None
 
-        # Nothing helps right now: carry a spare unit to the neediest school, or fetch one
         fair = float(counts.mean())
         if self.goal is None or self.goal == pos or fair.is_integer():
             self.goal = self._choose_goal(counts, pos)
