@@ -299,4 +299,14 @@
   }
 
   load();
+
+  let idleTimer;
+  const wake = () => {
+    document.body.classList.remove('is-idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => document.body.classList.add('is-idle'), 3000);
+  };
+  ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart', 'focusin'].forEach((type) =>
+    window.addEventListener(type, wake, { passive: true }));
+  wake();
 })();
