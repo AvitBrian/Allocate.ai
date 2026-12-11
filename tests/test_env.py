@@ -71,6 +71,17 @@ def test_reward_is_minus_the_share_of_misplaced_resources():
     assert reward == pytest.approx(-6.0 / 9)
 
 
+def test_step_cost_is_charged_on_every_step():
+    state = np.array([[9, 0, 0], [0, 0, 0], [0, 0, 0]])
+    plain = ResourceAllocationEnv(grid_size=3, resources=9)
+    charged = ResourceAllocationEnv(grid_size=3, resources=9, step_cost=0.05)
+    for env in (plain, charged):
+        env.reset(seed=0, options={"state": state, "agent_pos": (0, 0)})
+    assert charged.step(REDISTRIBUTE)[1] == pytest.approx(plain.step(REDISTRIBUTE)[1] - 0.05)
+    with pytest.raises(ValueError):
+        ResourceAllocationEnv(step_cost=-1)
+
+
 def test_bumping_into_the_edge_changes_nothing_and_still_costs():
     env = ResourceAllocationEnv()
     env.reset(seed=0, options={"agent_pos": (0, 0)})
