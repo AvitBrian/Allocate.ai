@@ -1,7 +1,6 @@
-tensorflow>=2.10.0
-Keras-rl2
-stable-baselines3>=1.7.0
-gym>=0.26.0
-numpy>=1.24.0
-matplotlib>=3.4.3
-
+gymnasium==1.0.0
+stable-baselines3==2.4.1
+torch>=2.2,<3
+numpy>=1.24,<2
+matplotlib>=3.7,<4
+pillow>=10.1
