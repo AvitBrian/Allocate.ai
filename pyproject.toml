@@ -1,0 +1,23 @@
+[project]
+name = "allocate-ai"
+version = "2.0.0"
+description = "A Gymnasium environment and DQN/PPO agents for balancing resources across a grid of schools."
+requires-python = ">=3.9,<3.13"
+readme = "README.md"
+authors = [{ name = "Avit Brian Mugisha" }]
+
+[tool.setuptools]
+packages = ["allocate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# Keep Optional[...] so annotations still evaluate on Python 3.9
+ignore = ["UP007"]

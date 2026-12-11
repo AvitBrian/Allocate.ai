@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Allocate.ai playground</title>
+  <meta name="description" content="Watch hand-written policies and a trained PPO agent balance resources across 25 schools, or try it yourself.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
+  <link rel="stylesheet" href="playground.css">
+</head>
+<body>
+  <header class="wrap intro">
+    <h1>Sharing out 50 units between 25 schools</h1>
+    <p>Twenty-five schools on this grid share 50 units of a resource, such as books or laptops, but most start with nothing. The agent (the outlined square) walks the grid, and each school it stops on pools its units with its up, down, left and right neighbours and splits them evenly. The goal is to leave every school with its fair share of 2 units in as few steps as possible.</p>
+  </header>
+
+  <main class="wrap play">
+    <section class="board-area" aria-label="The grid of schools">
+      <div id="board" class="board" role="img" aria-label="Grid of schools"></div>
+      <ul class="legend">
+        <li><span class="swatch below"></span>Below fair share</li>
+        <li><span class="swatch fair"></span>Fair share (2)</li>
+        <li><span class="swatch above"></span>Above fair share</li>
+      </ul>
+      <p id="status" class="status" aria-live="polite">Loading the test grids.</p>
+    </section>
+
+    <section class="panel" aria-label="Controls">
+      <div class="field">
+        <label for="policy">Who moves</label>
+        <select id="policy">
+          <option value="neediest">Neediest-first</option>
+          <option value="even">Even-split sweep</option>
+          <option value="ppo">PPO agent</option>
+          <option value="random">Random</option>
+          <option value="you">You</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="start">Starting grid</label>
+        <div class="row">
+          <select id="start"></select>
+          <button id="new-grid" type="button">New random grid</button>
+        </div>
+      </div>
+
+      <div class="row auto-controls">
+        <button id="step" type="button">Step</button>
+        <button id="play" type="button" class="primary">Play</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+      <div class="field speed auto-controls">
+        <label for="speed">Speed: <output id="speed-out" for="speed">6</output> steps a second</label>
+        <input id="speed" type="range" min="1" max="30" value="6">
+      </div>
+
+      <div class="manual" hidden>
+        <p>Move with the arrow keys or W A S D. Press Space to share where you stand.</p>
+        <div class="pad">
+          <button type="button" data-action="0" aria-label="Move up">Up</button>
+          <button type="button" data-action="2" aria-label="Move left">Left</button>
+          <button type="button" data-action="4">Share</button>
+          <button type="button" data-action="3" aria-label="Move right">Right</button>
+          <button type="button" data-action="1" aria-label="Move down">Down</button>
+        </div>
+        <button id="reset-manual" type="button">Start again</button>
+      </div>
+
+      <dl class="readouts">
+        <div><dt>Step</dt><dd id="r-steps">0</dd></div>
+        <div><dt>Units in the wrong school</dt><dd id="r-imbalance">0</dd></div>
+        <div><dt>Gini coefficient</dt><dd id="r-gini">0</dd></div>
+        <div><dt>Return so far</dt><dd id="r-return">0</dd></div>
+      </dl>
+      <figure class="trace">
+        <svg id="trace" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <figcaption>Units in the wrong school, step by step</figcaption>
+      </figure>
+    </section>
+  </main>
+
+  <section class="wrap results" aria-labelledby="results-title">
+    <h2 id="results-title">How the policies did on the 200 test grids</h2>
+    <p>Test grid #0 to #199 above are the same starting grids the project uses for its evaluation (seeds 100000 to 100199).</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Policy</th><th scope="col">Grids balanced</th><th scope="col">Mean steps</th><th scope="col">Return</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Neediest-first</th><td>100%</td><td>43.4</td><td>-7.5</td></tr>
+          <tr><th scope="row">Even-split sweep</th><td>100%</td><td>92.9</td><td>-16.9</td></tr>
+          <tr><th scope="row">PPO agent</th><td>96.5%</td><td>76.5</td><td>-20.8</td></tr>
+          <tr><th scope="row">DQN, mean of 3 seeds</th><td>6.5%</td><td>469.6</td><td>-50.7</td></tr>
+          <tr><th scope="row">Random</th><td>91.5%</td><td>315.6</td><td>-52.3</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The return adds up, after every step, minus the share of units still in the wrong school, so faster balancing scores higher. A simple rule beats both trained agents here, because the effect of every move can be worked out exactly from the grid. Grids not balanced within 500 steps count as 500.</p>
+    <p class="caveat">This is a teaching-scale model. The grid, the starting distribution and the "split evenly with your neighbours" rule are simplifications, not a description of how real schools receive resources.</p>
+    <p><a href="https://github.com/AvitBrian/Allocate.ai#readme">Read the full results and method on GitHub</a></p>
+  </section>
+
+  <script src="allocate.js"></script>
+  <script src="playground.js"></script>
+</body>
+</html>

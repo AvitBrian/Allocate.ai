@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      # CPU-only PyTorch keeps the install small
+      - run: pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: ruff check .
+      - run: pytest -q
+      # Fails if the committed model balances fewer than 90% of the first 20 test grids (it balances all 20)
+      - name: Check the committed model's results
+        run: python scripts/evaluate.py --episodes 20 --min-success 0.9 --output /tmp/evaluation.json
