@@ -7,6 +7,7 @@ Usage:
     python scripts/train.py                          # DQN (3 seeds, 150k steps) and PPO (5 seeds, 120k steps)
     python scripts/train.py --publish                # same, then copy the selected model to artifacts/
     python scripts/train.py --algo ppo --seeds 0 --timesteps 50000 --output-dir runs/quick
+    python scripts/train.py --algo ppo --step-cost 0.05 --output-dir runs/step-cost   # charge every move
     python scripts/train.py --summarise-only         # pick the best of the finished runs again
 """
 
@@ -32,6 +33,8 @@ def parse_args():
     parser.add_argument("--seeds", nargs="+", type=int, default=None, help=f"default: {DEFAULT_SEEDS}")
     parser.add_argument("--timesteps", type=int, default=None, help=f"default: {DEFAULT_TIMESTEPS}")
     parser.add_argument("--eval-freq", type=int, default=10_000, help="steps between validation evaluations")
+    parser.add_argument("--step-cost", type=float, default=0.0,
+                        help="extra cost per training step, so wasted moves always cost something (default: 0)")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "runs",
                         help="per-run checkpoints, the selected model.zip and metrics.json (default: runs/)")
     parser.add_argument("--publish", action="store_true",
@@ -50,7 +53,8 @@ def main() -> None:
                 if (args.output_dir / f"{algo}_seed{seed}" / "summary.json").exists() and not args.force:
                     logging.info("Skipping %s seed %d (already trained; use --force to retrain)", algo, seed)
                     continue
-                train_run(algo, seed, args.timesteps or DEFAULT_TIMESTEPS[algo], args.eval_freq, args.output_dir)
+                train_run(algo, seed, args.timesteps or DEFAULT_TIMESTEPS[algo], args.eval_freq, args.output_dir,
+                          args.step_cost)
     summarise_runs(args.output_dir, args.output_dir)
     if args.publish:
         artifacts = ROOT / "artifacts"

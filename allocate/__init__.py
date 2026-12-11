@@ -6,7 +6,7 @@ from gymnasium.envs.registration import register
 
 from allocate.env import ResourceAllocationEnv
 
-__version__ = "2.0.0"
+__version__ = "1.0.0"
 __all__ = ["ResourceAllocationEnv", "__version__"]
 
 # Lets `gymnasium.make("allocate/ResourceAllocation-v0")` build the environment
