@@ -6,7 +6,7 @@ from typing import Optional
 
 import numpy as np
 
-from allocate.env import DOWN, LEFT, REDISTRIBUTE, RIGHT, UP, imbalance, split_evenly
+from allocate.env import DOWN, LEFT, REDISTRIBUTE, RIGHT, UP, split_evenly
 
 
 def _decode(obs: np.ndarray, resources: int) -> tuple[np.ndarray, tuple[int, int]]:
@@ -33,7 +33,7 @@ class RandomPolicy:
         self.rng = np.random.default_rng(seed)
 
     def reset(self) -> None:
-        """Nothing to reset between episodes."""
+        pass
 
     def predict(self, obs, deterministic: bool = True):
         return int(self.rng.integers(5)), None
@@ -66,10 +66,16 @@ class EvenSplitPolicy:
         return _step_towards(pos, target), None
 
 
+def _spread(counts: np.ndarray) -> int:
+    """The imbalance times the number of schools, in whole numbers, so ties compare exactly."""
+    return int(np.abs(counts.astype(np.int64) * counts.size - int(counts.sum())).sum())
+
+
 class NeediestFirstPolicy:
     """
     Takes the action that lowers the imbalance most. When none helps, walks toward the poorest school
-    if standing on a surplus, otherwise toward the richest one to pick resources up.
+    if standing on a spare unit, otherwise toward the richest one to pick resources up. With a fractional
+    fair share it keeps the same goal until it gets there, so it can't flip back and forth.
     """
 
     name = "neediest_first"
@@ -77,9 +83,10 @@ class NeediestFirstPolicy:
     def __init__(self, grid_size: int = 5, resources: int = 50):
         self.grid_size = grid_size
         self.resources = resources
+        self.goal = None
 
     def reset(self) -> None:
-        """Nothing to reset between episodes."""
+        self.goal = None
 
     def _target(self, counts: np.ndarray, pos: tuple[int, int], pick) -> tuple[int, int]:
         """Nearest first on ties."""
@@ -89,7 +96,7 @@ class NeediestFirstPolicy:
 
     def predict(self, obs, deterministic: bool = True):
         counts, pos = _decode(obs, self.resources)
-        before = imbalance(counts)
+        before = _spread(counts)
         moves = {
             UP: (pos[0] - 1, pos[1]),
             DOWN: (pos[0] + 1, pos[1]),
@@ -97,19 +104,20 @@ class NeediestFirstPolicy:
             RIGHT: (pos[0], pos[1] + 1),
             REDISTRIBUTE: pos,
         }
-        best_action, best_gain = None, 1e-9
+        best_action, best_gain = None, 0
         for action, new_pos in moves.items():
             if not (0 <= new_pos[0] < self.grid_size and 0 <= new_pos[1] < self.grid_size):
                 continue
-            gain = before - imbalance(split_evenly(counts, new_pos))
+            gain = before - _spread(split_evenly(counts, new_pos))
             if gain > best_gain:
                 best_action, best_gain = action, gain
         if best_action is not None:
+            self.goal = None
             return best_action, None
 
-        # Nothing helps right now: carry a surplus to the neediest school, or fetch one
-        if counts[pos] > counts.mean():
-            target = self._target(counts, pos, np.min)
-        else:
-            target = self._target(counts, pos, np.max)
-        return _step_towards(pos, target), None
+        # Nothing helps right now: carry a spare unit to the neediest school, or fetch one
+        fair = float(counts.mean())
+        if self.goal is None or self.goal == pos or fair.is_integer():
+            spare = np.ceil(fair) if counts.max() > np.ceil(fair) else np.ceil(fair) - 1
+            self.goal = self._target(counts, pos, np.min if counts[pos] > spare else np.max)
+        return _step_towards(pos, self.goal), None

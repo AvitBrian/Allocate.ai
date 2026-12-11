@@ -51,7 +51,8 @@ class ResourceAllocationEnv(gym.Env):
     up/down/left/right neighbours. Ends when max - min <= `threshold` or after `max_steps`.
 
     Observation channel 0: resources in fair shares (1.0 = exactly its share); channel 1: the agent.
-    Reward "balance": minus the share of all resources still in the wrong school, every step.
+    Reward "balance": minus the share of all resources still in the wrong school, every step, minus
+    `step_cost` (default 0) so that late, near-balanced steps still cost something.
     Reward "legacy": +1 per redistribution, helpful or not, 0 for a move into the edge.
     """
 
@@ -65,6 +66,7 @@ class ResourceAllocationEnv(gym.Env):
         max_steps: int = 500,
         reward_mode: str = "balance",
         render_mode: Optional[str] = None,
+        step_cost: float = 0.0,
     ):
         super().__init__()
         if grid_size < 2:
@@ -73,6 +75,8 @@ class ResourceAllocationEnv(gym.Env):
             raise ValueError("resources must be zero or more")
         if reward_mode not in ("balance", "legacy"):
             raise ValueError("reward_mode must be 'balance' or 'legacy'")
+        if step_cost < 0:
+            raise ValueError("step_cost must be zero or more")
         if render_mode is not None and render_mode not in self.metadata["render_modes"]:
             raise ValueError(f"render_mode must be one of {self.metadata['render_modes']}")
 
@@ -81,6 +85,7 @@ class ResourceAllocationEnv(gym.Env):
         self.threshold = threshold
         self.max_steps = max_steps
         self.reward_mode = reward_mode
+        self.step_cost = float(step_cost)
         self.render_mode = render_mode
 
         # 4 movement actions + 1 redistribution action
@@ -183,7 +188,7 @@ class ResourceAllocationEnv(gym.Env):
         if self.reward_mode == "legacy":
             reward = 1.0 if self.redistributed else 0.0
         else:
-            reward = -self._imbalance() / self._total if self._total > 0 else 0.0
+            reward = (-self._imbalance() / self._total if self._total > 0 else 0.0) - self.step_cost
 
         if self.render_mode == "human":
             self.render()

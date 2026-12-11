@@ -121,15 +121,17 @@ def _make_eval_callback(run_dir: Path, eval_freq: int, seeds: list[int]):
     return ValidationCallback()
 
 
-def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Path) -> dict[str, Any]:
-    """Also writes the summary to runs_dir/<algo>_seed<seed>/summary.json."""
+def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Path,
+              step_cost: float = 0.0) -> dict[str, Any]:
+    """Also writes the summary to runs_dir/<algo>_seed<seed>/summary.json. `step_cost` only shapes training:
+    validation and test always use the default reward, so runs with different costs compare fairly."""
     import torch
 
     torch.set_num_threads(1)
     run_dir = Path(runs_dir) / f"{algo}_seed{seed}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    env = ResourceAllocationEnv(max_steps=TRAIN_MAX_STEPS)
+    env = ResourceAllocationEnv(max_steps=TRAIN_MAX_STEPS, step_cost=step_cost)
     env.reset(seed=seed)
     model = build_agent(algo, env, seed)
     callback = _make_eval_callback(run_dir, eval_freq, VALIDATION_SEEDS)
@@ -148,6 +150,7 @@ def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Pa
         "algo": algo,
         "seed": seed,
         "timesteps": timesteps,
+        "step_cost": step_cost,
         "train_seconds": round(seconds, 1),
         "best_timesteps": best_point["timesteps"],
         "validation_return": best_point["return_mean"],
@@ -209,6 +212,7 @@ def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
 
     metrics = {
         "environment": {**_environment_settings(), "train_max_steps": TRAIN_MAX_STEPS,
+                        "train_step_cost": chosen.get("step_cost", 0.0),
                         "agent_observation": "agent-centred window (allocate/wrappers.py)"},
         "validation_seeds": [VALIDATION_SEEDS[0], VALIDATION_SEEDS[-1]],
         "test_seeds": [TEST_SEEDS[0], TEST_SEEDS[-1]],

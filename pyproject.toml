@@ -1,6 +1,6 @@
 [project]
 name = "allocate-ai"
-version = "2.0.0"
+version = "1.0.0"
 description = "A Gymnasium environment and DQN/PPO agents for balancing resources across a grid of schools."
 requires-python = ">=3.9,<3.13"
 readme = "README.md"
