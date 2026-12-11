@@ -26,7 +26,6 @@ def get_neighbors(x: int, y: int, grid_size: int) -> list[tuple[int, int]]:
 
 
 def split_evenly(grid: np.ndarray, pos) -> np.ndarray:
-    """Copy of `grid` with `pos` and its neighbours sharing evenly; the remainder goes to the first, `pos` first."""
     x, y = int(pos[0]), int(pos[1])
     schools = [(x, y)] + get_neighbors(x, y, grid.shape[0])
     out = grid.copy()
@@ -89,7 +88,6 @@ class ResourceAllocationEnv(gym.Env):
         self.step_cost = float(step_cost)
         self.render_mode = render_mode
 
-        # 4 movement actions + 1 redistribution action
         self.action_space = spaces.Discrete(5)
         self.observation_space = spaces.Box(
             low=0.0,
@@ -138,11 +136,9 @@ class ResourceAllocationEnv(gym.Env):
         return self._get_obs(), self._get_info()
 
     def _random_start(self, rng: np.random.Generator) -> np.ndarray:
-        """A few schools get up to a quarter of the resources each; the rest lands on random schools."""
         state = np.zeros((self.grid_size, self.grid_size), dtype=np.int64)
         cells = [(i, j) for i in range(self.grid_size) for j in range(self.grid_size)]
 
-        # Create clusters of high-resource and low-resource areas
         picks = rng.choice(len(cells), size=max(1, self.grid_size // 2), replace=False)
         high_resource_schools = [cells[k] for k in picks]
         remaining_resources = self.resources
@@ -199,7 +195,6 @@ class ResourceAllocationEnv(gym.Env):
         else:
             reward = 0.0
             if self._total > 0:
-                # Minus the share of all resources still in the wrong school
                 reward = -self._imbalance() / self._total
             reward -= self.step_cost
 
@@ -233,12 +228,10 @@ class ResourceAllocationEnv(gym.Env):
             "std": float(self.state.std()),
             "agent_pos": tuple(self.agent_pos),
             "balanced": bool(self._check_equitable_distribution()),
-            # False when the last action was a move into the edge of the grid
             "redistributed": self.redistributed,
         }
 
     def render(self):
-        """ansi: the grid as text, agent in brackets; human: print it; rgb_array: (h, w, 3) image."""
         if self.render_mode is None:
             gym.logger.warn("render() called without a render_mode; pass render_mode when creating the env")
             return None
@@ -260,7 +253,6 @@ class ResourceAllocationEnv(gym.Env):
         return None
 
     def _render_frame(self, cell: int = 48) -> np.ndarray:
-        """Blue above the fair share, orange below, the agent outlined."""
         from PIL import Image, ImageDraw, ImageFont
 
         size = self.grid_size * cell

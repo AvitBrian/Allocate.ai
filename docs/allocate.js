@@ -1,6 +1,5 @@
 // Port of allocate/env.py, allocate/baselines.py and allocate/wrappers.py.
 // Grids are flat arrays of N*N integers in row-major order; positions are [row, col].
-// create(N, TOTAL) gives the same functions for an N x N grid sharing TOTAL units.
 (function (root) {
   function create(N = 5, TOTAL = 50) {
     const THRESHOLD = 1, MAX_STEPS = 20 * N * N; // 500 for 25 schools, as in training
@@ -15,7 +14,6 @@
       return out;
     }
 
-    // The school at pos and its neighbours share evenly; the remainder goes to the first ones, starting at pos.
     function splitEvenly(grid, pos) {
       const schools = [pos, ...neighbours(pos[0], pos[1])].map(([x, y]) => x * N + y);
       const out = grid.slice();
@@ -85,7 +83,6 @@
       return REDISTRIBUTE;
     }
 
-    // Sweeps the grid row by row in a snake pattern.
     class EvenSplit {
       constructor() {
         this.path = [];
@@ -102,7 +99,6 @@
         const index = this.path.findIndex(([r, c]) => r === pos[0] && c === pos[1]);
         let next = index + this.direction;
         if (next < 0 || next >= this.path.length) {
-          // Reached one end of the sweep: turn around
           this.direction = -this.direction;
           next = index + this.direction;
         }
@@ -110,7 +106,6 @@
       }
     }
 
-    // The action that lowers the imbalance most, or null when no action lowers it.
     function greedyAction(grid, pos) {
       const before = spread(grid);
       const moves = [
@@ -129,7 +124,6 @@
       return bestAction;
     }
 
-    // Units to walk towards: the poorest school's when standing on a spare unit, otherwise the richest one's.
     function goalValue(grid, pos) {
       const upperShare = Math.ceil(mean(grid));
       // Units above the fair share rounded up are spare; once no school is above it, a school at it has one too
@@ -140,7 +134,6 @@
     class NeediestFirst {
       constructor() { this.goal = null; }
       reset() { this.goal = null; }
-      // The school holding `value` that is nearest to pos; the first in row order on ties.
       target(grid, pos, value) {
         let best = null, bestDistance = Infinity;
         grid.forEach((v, i) => {
@@ -240,7 +233,6 @@
       const int = (n) => Math.floor(rand() * n);
       const grid = new Array(N * N).fill(0);
 
-      // Shuffle the cells (Fisher-Yates) and give the first ones the large starting amounts
       const cells = [...Array(N * N).keys()];
       for (let i = cells.length - 1; i > 0; i--) {
         const j = int(i + 1);

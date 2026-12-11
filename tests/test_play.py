@@ -6,7 +6,6 @@ from scripts import play
 
 
 def answer_with(monkeypatch, answers):
-    """Feed `answers` to the script's prompts, one per call to input()."""
     replies = iter(answers)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
 

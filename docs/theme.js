@@ -1,4 +1,3 @@
-// Appearance: Auto follows the system setting; Light and Dark are remembered on this device.
 // The saved choice is applied by a one-line script in the page head, before anything is drawn.
 (function () {
   const button = document.getElementById('theme');

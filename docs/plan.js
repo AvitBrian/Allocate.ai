@@ -1,5 +1,3 @@
-// The transfer plan: what each place should end up with, and which transfers get it there.
-// It is worked out directly from the starting grid, with no learning involved.
 // Reading and writing CSV uses Papa Parse (loaded before this file).
 (function () {
   const MIN_SIDE = 3;
@@ -14,7 +12,6 @@
     return `${row}${columnOf(index, side) + 1}`;
   }
 
-  // Units travel between neighbouring squares, so the distance is counted in steps along the grid.
   function stepsApart(a, b, side) {
     const rows = Math.abs(rowOf(a, side) - rowOf(b, side));
     const columns = Math.abs(columnOf(a, side) - columnOf(b, side));
@@ -51,7 +48,6 @@
     return best;
   }
 
-  // Keep pairing the closest place with spare units and the closest place that is short.
   function transfers(grid, target, side) {
     const spare = grid.map((units, index) => Math.max(0, units - target[index]));
     const short = grid.map((units, index) => Math.max(0, target[index] - units));
@@ -76,7 +72,6 @@
     return { target, moves, unitsMoved, unitSteps };
   }
 
-  // The side of the square grid a list of places fills, or null if it doesn't fill one.
   function sideFor(count) {
     const side = Math.round(Math.sqrt(count));
     const isSquare = side * side === count;
