@@ -66,24 +66,25 @@ def run_episode(env: ResourceAllocationEnv, policy, seed: int) -> dict[str, Any]
 
 
 def summarise(episodes: list[dict[str, Any]]) -> dict[str, float]:
-    def col(key):
+    def column(key):
         return np.array([e[key] for e in episodes], dtype=np.float64)
 
-    balanced = col("balanced").astype(bool)
-    steps = col("steps")
+    balanced = column("balanced").astype(bool)
+    steps = column("steps")
+    steps_to_balance_median = float(np.median(steps[balanced])) if balanced.any() else None
     return {
         "episodes": len(episodes),
-        "return_mean": float(col("return").mean()),
-        "return_std": float(col("return").std()),
-        "legacy_return_mean": float(col("legacy_return").mean()),
+        "return_mean": float(column("return").mean()),
+        "return_std": float(column("return").std()),
+        "legacy_return_mean": float(column("legacy_return").mean()),
         "success_rate": float(balanced.mean()),
         "steps_mean": float(steps.mean()),
-        "steps_to_balance_median": float(np.median(steps[balanced])) if balanced.any() else None,
-        "start_gini_mean": float(col("start_gini").mean()),
-        "final_gini_mean": float(col("final_gini").mean()),
-        "final_std_mean": float(col("final_std").mean()),
-        "final_share_below_mean": float(col("final_share_below").mean()),
-        "final_imbalance_mean": float(col("final_imbalance").mean()),
+        "steps_to_balance_median": steps_to_balance_median,
+        "start_gini_mean": float(column("start_gini").mean()),
+        "final_gini_mean": float(column("final_gini").mean()),
+        "final_std_mean": float(column("final_std").mean()),
+        "final_share_below_mean": float(column("final_share_below").mean()),
+        "final_imbalance_mean": float(column("final_imbalance").mean()),
     }
 
 

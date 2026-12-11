@@ -13,6 +13,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,13 +73,11 @@ def fill_in(args, previous=None):
         question, default = "Schools per side of the grid (5 gives 25 schools)", previous.get("grid_size", 5)
         args.grid_size = ask(question, default, valid=lambda v: 2 <= v <= 12) if prompt else default
     schools = args.grid_size**2
-    if (
-        args.resources is None
-        and prompt
-        and ask("Start from a random grid or your own", "random", str, lambda v: v in ("random", "own")) == "own"
-    ):
-        args.own = ask_grid(args.grid_size)
-        args.resources = int(args.own[0].sum())
+    if args.resources is None and prompt:
+        start = ask("Start from a random grid or your own", "random", str, lambda v: v in ("random", "own"))
+        if start == "own":
+            args.own = ask_grid(args.grid_size)
+            args.resources = int(args.own[0].sum())
     if args.resources is None:
         question, default = f"Resources to share between the {schools} schools", 2 * schools
         args.resources = ask(question, default, valid=lambda v: v >= 0) if prompt else default
@@ -87,22 +86,34 @@ def fill_in(args, previous=None):
         args.policy = ask("Policy", default, str, lambda v: v in POLICIES) if prompt else default
 
 
+def whole_numbers(count: int):
+    """A parser for `ask`: exactly `count` whole numbers separated by spaces, otherwise None."""
+
+    def parse(text: str) -> Optional[list[int]]:
+        words = text.split()
+        if len(words) != count:
+            return None
+        return [int(word) for word in words]
+
+    return parse
+
+
 def ask_grid(n: int) -> tuple[np.ndarray, tuple[int, int]]:
     """Each row as n whole numbers, then the agent's starting school."""
-
-    def numbers(count):
-        return lambda text: [int(v) for v in text.split()] if len(text.split()) == count else None
-
     print(f"Type how many units each school starts with, {n} numbers per row, separated by spaces.")
+    empty_row = " ".join(["0"] * n)
     while True:
-        rows = [ask(f"Row {r + 1}", " ".join(["0"] * n), numbers(n), lambda v: min(v) >= 0) for r in range(n)]
-        if sum(map(sum, rows)) > 0:
+        rows = [ask(f"Row {r + 1}", empty_row, whole_numbers(n), lambda v: min(v) >= 0) for r in range(n)]
+        grid = np.array(rows, dtype=np.int64)
+        if grid.sum() > 0:
             break
         print("  Give at least one school a unit.")
-    row, col = ask(
-        "Agent's starting school, row and column", "1 1", numbers(2), lambda v: 1 <= v[0] <= n and 1 <= v[1] <= n
-    )
-    return np.array(rows, dtype=np.int64), (row - 1, col - 1)
+
+    def inside_grid(position: list[int]) -> bool:
+        return 1 <= position[0] <= n and 1 <= position[1] <= n
+
+    row, col = ask("Agent's starting school, row and column", "1 1", whole_numbers(2), inside_grid)
+    return grid, (row - 1, col - 1)
 
 
 def settings(args) -> dict:
@@ -110,9 +121,14 @@ def settings(args) -> dict:
     return {"grid_size": args.grid_size, "resources": args.resources, "max_steps": 20 * args.grid_size**2}
 
 
+def agent_available(args) -> bool:
+    """The trained agent needs its model file and only knows 5 x 5 grids."""
+    return args.model.exists() and args.grid_size == 5
+
+
 def make_policy(name, args, quiet=False):
     if name == "agent":
-        if args.model.exists() and args.grid_size == 5:
+        if agent_available(args):
             from allocate.training import load_agent
 
             return load_agent(args.model)
@@ -142,16 +158,23 @@ def describe(grid: np.ndarray) -> dict[str, float]:
 
 
 def cell(value: int, fair: float, here: bool) -> str:
-    kind = "fair" if np.floor(fair) <= value <= np.ceil(fair) else "above" if value > fair else "below"
+    if np.floor(fair) <= value <= np.ceil(fair):
+        kind = "fair"
+    elif value > fair:
+        kind = "above"
+    else:
+        kind = "below"
     text = f"[{value:>3}]" if here else f" {value:>3} "
     return f"{COLOURS[kind]}{BOLD if here else ''}{text}{RESET}"
 
 
 def draw(env, title: str) -> None:
-    grid, (ax, ay) = env.state, env.agent_pos
-    fair, now = grid.mean(), describe(grid)
+    grid = env.state
+    agent = tuple(env.agent_pos)
+    fair = grid.mean()
+    now = describe(grid)
     rows = [
-        "".join(cell(int(grid[r, c]), fair, (r, c) == (ax, ay)) for c in range(env.grid_size))
+        "".join(cell(int(grid[r, c]), fair, (r, c) == agent) for c in range(env.grid_size))
         for r in range(env.grid_size)
     ]
     print(CLEAR + title + "\n")
@@ -171,7 +194,11 @@ def run(args, policy, seed, live: bool):
     """Returns the starting grid and position, the end grid, steps taken and whether it balanced."""
     render_mode = "rgb_array" if args.display == "matplotlib" else None
     env = ResourceAllocationEnv(**settings(args), render_mode=render_mode)
-    obs, _ = env.reset(options={"state": args.own[0], "agent_pos": args.own[1]}) if args.own else env.reset(seed=seed)
+    if args.own:
+        own_grid, own_pos = args.own
+        obs, _ = env.reset(options={"state": own_grid, "agent_pos": own_pos})
+    else:
+        obs, _ = env.reset(seed=seed)
     start, start_pos = env.state.copy(), tuple(env.agent_pos)
     title = (
         f"{BOLD}Allocate.ai{RESET}  {args.policy} sharing {args.resources} units between "
@@ -207,7 +234,9 @@ def replay_all(args, start, start_pos) -> list[tuple[str, int, bool]]:
     """Every policy from the same starting grid, without animation."""
     results = []
     for name in POLICIES:
-        if name == args.policy or (name == "agent" and not (args.model.exists() and args.grid_size == 5)):
+        if name == args.policy:
+            continue
+        if name == "agent" and not agent_available(args):
             continue
         policy = make_policy(name, args, quiet=True)
         policy.reset()

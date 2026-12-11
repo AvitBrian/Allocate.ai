@@ -65,8 +65,9 @@ def _algorithm_class(algo: str):
 def build_agent(algo: str, env: ResourceAllocationEnv, seed: int):
     from stable_baselines3.common.monitor import Monitor
 
-    return _algorithm_class(algo)("MlpPolicy", Monitor(AgentCentredObservation(env)), seed=seed, verbose=0,
-                                  device="cpu", **HYPERPARAMS[algo])
+    algorithm = _algorithm_class(algo)
+    training_env = Monitor(AgentCentredObservation(env))
+    return algorithm("MlpPolicy", training_env, seed=seed, verbose=0, device="cpu", **HYPERPARAMS[algo])
 
 
 def load_agent(path, algo: Optional[str] = None):
@@ -79,8 +80,12 @@ def load_agent(path, algo: Optional[str] = None):
         algo = json.loads(metrics.read_text())["selected"]["algo"]
     # Schedules are pickled Python functions that may not load on another Python version.
     # They are only needed to continue training, so replace them with constants.
-    custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "exploration_schedule": lambda _: 0.0,
-                      "clip_range": lambda _: 0.0}
+    custom_objects = {
+        "learning_rate": 0.0,
+        "lr_schedule": lambda _: 0.0,
+        "exploration_schedule": lambda _: 0.0,
+        "clip_range": lambda _: 0.0,
+    }
     model = _algorithm_class(algo).load(str(path), device="cpu", custom_objects=custom_objects)
     return CentredPolicy(model, name=algo)
 
@@ -95,7 +100,7 @@ def _make_eval_callback(run_dir: Path, eval_freq: int, seeds: list[int]):
             self.curve: list[dict[str, float]] = []
             self.best = -np.inf
 
-        def _evaluate(self) -> None:
+        def evaluate(self) -> None:
             result = evaluate_policy(CentredPolicy(self.model), seeds=seeds)
             point = {
                 "timesteps": int(self.num_timesteps),
@@ -111,11 +116,11 @@ def _make_eval_callback(run_dir: Path, eval_freq: int, seeds: list[int]):
                         point["return_mean"], 100 * point["success_rate"], point["steps_mean"])
 
         def _on_training_start(self) -> None:
-            self._evaluate()
+            self.evaluate()
 
         def _on_step(self) -> bool:
             if self.num_timesteps % eval_freq == 0:
-                self._evaluate()
+                self.evaluate()
             return True
 
     return ValidationCallback()
@@ -140,7 +145,8 @@ def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Pa
     model.learn(total_timesteps=timesteps, callback=callback)
     seconds = time.time() - start
     if timesteps % eval_freq != 0:
-        callback._evaluate()
+        # The last steps fell short of a full evaluation interval: score the final model too
+        callback.evaluate()
 
     best_point = max(callback.curve, key=lambda p: p["return_mean"])
     best = load_agent(run_dir / "best_model.zip", algo)
@@ -170,6 +176,41 @@ def _environment_settings() -> dict[str, Any]:
     return {key: getattr(env, key) for key in keys}
 
 
+def _test_stats(runs: list[dict[str, Any]], key: str) -> dict[str, float]:
+    """Mean, std, min and max of one test measure across runs."""
+    values = np.array([r["test"][key] for r in runs], dtype=np.float64)
+    return {
+        "mean": float(values.mean()),
+        "std": float(values.std()),
+        "min": float(values.min()),
+        "max": float(values.max()),
+    }
+
+
+def _algorithm_summary(algo: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Every run of one algorithm: test results across seeds, each run's record and its learning curve."""
+    run_records = []
+    for r in runs:
+        record = {key: r[key] for key in ("seed", "best_timesteps", "validation_return", "train_seconds")}
+        record["test"] = r["test"]
+        run_records.append(record)
+
+    return {
+        "seeds": [r["seed"] for r in runs],
+        "timesteps": runs[0]["timesteps"],
+        "train_seconds_total": float(sum(r["train_seconds"] for r in runs)),
+        "hyperparameters": HYPERPARAMS[algo],
+        "test_return": _test_stats(runs, "return_mean"),
+        "test_success_rate": _test_stats(runs, "success_rate"),
+        "test_steps": _test_stats(runs, "steps_mean"),
+        "test_final_gini": _test_stats(runs, "final_gini_mean"),
+        "test_final_share_below": _test_stats(runs, "final_share_below_mean"),
+        "test_legacy_return": _test_stats(runs, "legacy_return_mean"),
+        "runs": run_records,
+        "curves": {str(r["seed"]): r["curve"] for r in runs},
+    }
+
+
 def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
     """Pick the best finished run by validation return; write model.zip and metrics.json to `artifacts_dir`."""
     runs_dir, artifacts_dir = Path(runs_dir), Path(artifacts_dir)
@@ -180,44 +221,33 @@ def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
     per_algo: dict[str, Any] = {}
     for algo in ALGORITHMS:
         runs = [s for s in summaries if s["algo"] == algo]
-        if not runs:
-            continue
-
-        def stat(key, runs=runs):
-            values = np.array([r["test"][key] for r in runs], dtype=np.float64)
-            return {"mean": float(values.mean()), "std": float(values.std()), "min": float(values.min()),
-                    "max": float(values.max())}
-
-        per_algo[algo] = {
-            "seeds": [r["seed"] for r in runs],
-            "timesteps": runs[0]["timesteps"],
-            "train_seconds_total": float(sum(r["train_seconds"] for r in runs)),
-            "hyperparameters": HYPERPARAMS[algo],
-            "test_return": stat("return_mean"),
-            "test_success_rate": stat("success_rate"),
-            "test_steps": stat("steps_mean"),
-            "test_final_gini": stat("final_gini_mean"),
-            "test_final_share_below": stat("final_share_below_mean"),
-            "test_legacy_return": stat("legacy_return_mean"),
-            "runs": [{k: r[k] for k in ("seed", "best_timesteps", "validation_return", "train_seconds")}
-                     | {"test": r["test"]} for r in runs],
-            "curves": {str(r["seed"]): r["curve"] for r in runs},
-        }
+        if runs:
+            per_algo[algo] = _algorithm_summary(algo, runs)
 
     # Model selection uses validation episodes only; test episodes are reported, never used to choose
     chosen = max(summaries, key=lambda s: s["validation_return"])
+    chosen_dir = runs_dir / f"{chosen['algo']}_seed{chosen['seed']}"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(runs_dir / f"{chosen['algo']}_seed{chosen['seed']}" / "best_model.zip",
-                    artifacts_dir / "model.zip")
+    shutil.copyfile(chosen_dir / "best_model.zip", artifacts_dir / "model.zip")
 
+    environment = {
+        **_environment_settings(),
+        "train_max_steps": TRAIN_MAX_STEPS,
+        "train_step_cost": chosen.get("step_cost", 0.0),
+        "agent_observation": "agent-centred window (allocate/wrappers.py)",
+    }
+    selected = {
+        "algo": chosen["algo"],
+        "seed": chosen["seed"],
+        "best_timesteps": chosen["best_timesteps"],
+        "validation_return": chosen["validation_return"],
+        "test": chosen["test"],
+    }
     metrics = {
-        "environment": {**_environment_settings(), "train_max_steps": TRAIN_MAX_STEPS,
-                        "train_step_cost": chosen.get("step_cost", 0.0),
-                        "agent_observation": "agent-centred window (allocate/wrappers.py)"},
+        "environment": environment,
         "validation_seeds": [VALIDATION_SEEDS[0], VALIDATION_SEEDS[-1]],
         "test_seeds": [TEST_SEEDS[0], TEST_SEEDS[-1]],
-        "selected": {"algo": chosen["algo"], "seed": chosen["seed"], "best_timesteps": chosen["best_timesteps"],
-                     "validation_return": chosen["validation_return"], "test": chosen["test"]},
+        "selected": selected,
         "algorithms": per_algo,
     }
     (artifacts_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
