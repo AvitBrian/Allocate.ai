@@ -300,6 +300,20 @@
 
   load();
 
+  // Appearance: Auto follows the system; Light and Dark are remembered on this device.
+  const MODES = ['auto', 'light', 'dark'], TEXT = { auto: 'Auto', light: 'Light', dark: 'Dark' };
+  const SAY = { auto: 'matches your system', light: 'light', dark: 'dark' };
+  function setTheme(mode) {
+    const root = document.documentElement;
+    if (mode === 'auto') delete root.dataset.theme; else root.dataset.theme = mode;
+    try { if (mode === 'auto') localStorage.removeItem('theme'); else localStorage.setItem('theme', mode); } catch (e) { /* private window */ }
+    $('theme').dataset.mode = mode;
+    $('theme-label').textContent = TEXT[mode];
+    $('theme').setAttribute('aria-label', `Appearance: ${SAY[mode]}. Click to change.`);
+  }
+  setTheme(document.documentElement.dataset.theme || 'auto');
+  $('theme').addEventListener('click', () => setTheme(MODES[(MODES.indexOf($('theme').dataset.mode) + 1) % 3]));
+
   let idleTimer;
   const wake = () => {
     document.body.classList.remove('is-idle');
