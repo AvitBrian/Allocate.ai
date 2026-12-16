@@ -59,7 +59,7 @@ There is then no single plan to compute up front, and a learned policy has somet
 
 ## Run it
 
-Python 3.10 to 3.12.
+Python 3.11 or 3.12.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
