@@ -33,8 +33,8 @@
   };
 
   let sim = window.Allocate;
-  let tests = [];
-  let ppoSpec = null;
+  let tests;
+  let ppoSpec;
   let ppo = null;
   let cells = [];
   let miniCells = [];
@@ -66,9 +66,13 @@
     return Math.min(high, Math.max(low, Math.round(value)));
   }
 
-  function escapeHtml(text) {
-    const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-    return String(text).replace(/[&<>"]/g, (char) => replacements[char]);
+  const el = (tag, className, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
+
+  function addCell(row, content, className = '') {
+    const cell = row.insertCell();
+    cell.className = className;
+    cell.append(content);
+    return cell;
   }
 
   function makePolicy(name) {
@@ -97,7 +101,7 @@
 
   function useEngine(side, total) {
     sim = window.Allocate.create(side, total);
-    ppo = side === 5 && ppoSpec ? new sim.PPOPolicy(ppoSpec) : null;
+    ppo = side === 5 ? new sim.PPOPolicy(ppoSpec) : null;
     ui.total.value = total;
     $('size-unit').textContent = `${side * side} schools`;
     $('total-hint').textContent = `Fair share: ${format(total / (side * side))} per school`;
@@ -139,7 +143,7 @@
     miniCells = buildGrid($('mini'), $('mini-frame'), $('mini-cols'), $('mini-rows'), side);
 
     ui.start.replaceChildren();
-    const usesTestGrids = side === 5 && total === 50 && tests.length > 0;
+    const usesTestGrids = side === 5 && total === 50;
     if (usesTestGrids) {
       tests.forEach((_, i) => ui.start.add(new Option(`Test grid #${i}`, i)));
     }
@@ -271,12 +275,7 @@
     renderPlan();
   }
 
-  function neighbourhood(row, column) {
-    const squares = [[row, column], [row - 1, column], [row + 1, column], [row, column - 1], [row, column + 1]];
-    return squares
-      .filter(([r, c]) => r >= 0 && r < sim.N && c >= 0 && c < sim.N)
-      .map(([r, c]) => r * sim.N + c);
-  }
+  const neighbourhood = (pos) => [pos, ...sim.neighbours(pos)].map(([r, c]) => r * sim.N + c);
 
   function act(action) {
     if (env.done || !commitCustom()) return;
@@ -288,7 +287,7 @@
       handedOn += Math.max(0, units - previous[index]);
     });
     const moved = wasAt !== env.agent.join() || action === sim.REDISTRIBUTE;
-    shared = moved ? neighbourhood(env.agent[0], env.agent[1]) : [];
+    shared = moved ? neighbourhood(env.agent) : [];
     history.push(sim.imbalance(env.state));
 
     render();
@@ -450,14 +449,20 @@
   }
 
   function compareRow(key, result, who) {
-    const isThisRun = key === who;
-    const name = isThisRun ? `${NAMES[key]}<span class="tag">this run</span>` : NAMES[key];
-    const watch = isThisRun ? '' : `<button class="link" type="button" data-watch="${key}">Watch</button>`;
-    return `<tr${isThisRun ? ' class="is-chosen"' : ''}>` +
-      `<td>${name}</td>` +
-      `<td>${result.balanced ? 'Balanced' : 'Not balanced'}</td>` +
-      `<td class="num">${result.steps}</td>` +
-      `<td class="num">${watch}</td></tr>`;
+    const row = $('compare').insertRow();
+    const name = addCell(row, NAMES[key]);
+    addCell(row, result.balanced ? 'Balanced' : 'Not balanced');
+    addCell(row, result.steps, 'num');
+    const watch = addCell(row, '', 'num');
+    if (key === who) {
+      row.className = 'is-chosen';
+      name.append(el('span', 'tag', 'this run'));
+    } else {
+      const button = el('button', 'link', 'Watch');
+      button.type = 'button';
+      button.dataset.watch = key;
+      watch.append(button);
+    }
   }
 
   function showOutcome() {
@@ -484,7 +489,8 @@
     const results = others.map((key) => [key, sim.rollout(makePolicy(key), start)]);
     results.push([who, { balanced, steps: env.steps }]);
     results.sort((a, b) => (b[1].balanced - a[1].balanced) || (a[1].steps - b[1].steps));
-    $('compare').innerHTML = results.map(([key, result]) => compareRow(key, result, who)).join('');
+    $('compare').replaceChildren();
+    results.forEach(([key, result]) => compareRow(key, result, who));
 
     if (plan.unitSteps > 0) {
       $('plan-effort').textContent = `${NAMES[who]} passed a unit to a neighbour ${handedOn} times. ` +
@@ -495,9 +501,11 @@
     ui.panel.classList.add('is-done');
   }
 
-  function placeHtml(index) {
-    const name = names ? `<span>${escapeHtml(names[index])}</span>` : '';
-    return `<span class="place"><span class="code">${label(index)}</span>${name}</span>`;
+  function place(index) {
+    const span = el('span', 'place');
+    span.append(el('span', 'code', label(index)));
+    if (names) span.append(el('span', '', names[index]));
+    return span;
   }
 
   const changeAt = (index) => plan.target[index] - start.grid[index];
@@ -508,10 +516,10 @@
     return '';
   }
 
-  function changeHtml(change) {
-    if (change > 0) return `<span class="delta need">${signed(change)}</span>`;
-    if (change < 0) return `<span class="delta give">${signed(change)}</span>`;
-    return '<span class="delta none">–</span>';
+  function changeBadge(change) {
+    if (change > 0) return el('span', 'delta need', signed(change));
+    if (change < 0) return el('span', 'delta give', signed(change));
+    return el('span', 'delta none', '–');
   }
 
   function describeChange(change) {
@@ -529,11 +537,15 @@
 
   function renderPlaces() {
     const order = start.grid.map((_, index) => index).sort(SORTS[sortKey]);
-    $('places').innerHTML = order.map((index) => `<tr data-cell="${index}">` +
-      `<td>${placeHtml(index)}</td>` +
-      `<td class="num">${start.grid[index]}</td>` +
-      `<td class="num">${plan.target[index]}</td>` +
-      `<td class="num">${changeHtml(changeAt(index))}</td></tr>`).join('');
+    $('places').replaceChildren();
+    order.forEach((index) => {
+      const row = $('places').insertRow();
+      row.dataset.cell = index;
+      addCell(row, place(index));
+      addCell(row, start.grid[index], 'num');
+      addCell(row, plan.target[index], 'num');
+      addCell(row, changeBadge(changeAt(index)), 'num');
+    });
 
     document.querySelectorAll('.sort').forEach((button) => {
       const isOn = button.dataset.sort === sortKey;
@@ -544,16 +556,21 @@
   }
 
   function renderTransfers() {
+    const body = $('transfers');
+    body.replaceChildren();
     if (plan.moves.length === 0) {
-      $('transfers').innerHTML = '<tr><td colspan="5" class="muted">No transfers needed.</td></tr>';
+      addCell(body.insertRow(), 'No transfers needed.', 'muted').colSpan = 5;
       return;
     }
-    $('transfers').innerHTML = plan.moves.map((move, i) => `<tr data-move="${i}">` +
-      `<td class="num">${i + 1}</td>` +
-      `<td>${placeHtml(move.from)}</td>` +
-      `<td>${placeHtml(move.to)}</td>` +
-      `<td class="num">${move.units}</td>` +
-      `<td class="num">${move.steps}</td></tr>`).join('');
+    plan.moves.forEach((move, i) => {
+      const row = body.insertRow();
+      row.dataset.move = i;
+      addCell(row, i + 1, 'num');
+      addCell(row, place(move.from));
+      addCell(row, place(move.to));
+      addCell(row, move.units, 'num');
+      addCell(row, move.steps, 'num');
+    });
   }
 
   function planSummary() {
@@ -576,7 +593,7 @@
       const change = changeAt(index);
       paintCell(cell, units, fair);
       // A non-breaking space keeps squares that don't change the same height as the rest.
-      cell.innerHTML = `${units}<small>${signed(change) || '&nbsp;'}</small>`;
+      cell.replaceChildren(units, el('small', '', signed(change) || '\u00a0'));
       cell.title = `${placeName(index)}: has ${units}, ${describeChange(change)}`;
     });
   }
@@ -658,9 +675,7 @@
   }
 
   function showHint() {
-    let why = '';
-    if (!ppo && sim.N !== 5) why = ' The PPO agent only plays 25-school grids, the size it was trained on.';
-    else if (!ppo) why = ' The PPO agent could not be loaded.';
+    const why = ppo ? '' : ' The PPO agent only plays 25-school grids, the size it was trained on.';
     $('policy-hint').textContent = HINTS[chosen()] + why;
   }
 
@@ -689,21 +704,12 @@
   async function loadData() {
     const getJson = async (path) => {
       const response = await fetch(path);
-      if (!response.ok) throw new Error(path);
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
       return response.json();
     };
-    try {
-      const [grids, spec] = await Promise.all([
-        getJson('data/test-grids.json'),
-        getJson('data/ppo-policy.json'),
-      ]);
-      tests = grids.grids;
-      ppoSpec = spec;
-    } catch (error) {
-      // Opened without the data files (for example straight from disk): random grids still work.
-      tests = [];
-      ppoSpec = null;
-    }
+    const [grids, spec] = await Promise.all([getJson('data/test-grids.json'), getJson('data/ppo-policy.json')]);
+    tests = grids.grids;
+    ppoSpec = spec;
   }
 
   function connect() {
@@ -766,7 +772,6 @@
     });
   }
 
-  // The page drifts gently while nobody is using it (see .is-idle in the stylesheet).
   function watchForIdle() {
     let idleTimer;
     const wake = () => {

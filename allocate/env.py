@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
@@ -8,21 +8,18 @@ from gymnasium import spaces
 
 # Actions. x is the row and y the column of the agent on the grid.
 UP, DOWN, LEFT, RIGHT, REDISTRIBUTE = 0, 1, 2, 3, 4
-ACTION_NAMES = ["up", "down", "left", "right", "redistribute"]
+MOVES = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1), REDISTRIBUTE: (0, 0)}
+REWARD_MODES = ("balance", "per_redistribution")
+
+
+def on_grid(x: int, y: int, grid_size: int) -> bool:
+    return 0 <= x < grid_size and 0 <= y < grid_size
 
 
 def get_neighbors(x: int, y: int, grid_size: int) -> list[tuple[int, int]]:
     """Schools above, below, left and right of (x, y), in that order; `split_evenly` relies on the order."""
-    neighbors = []
-    if x > 0:
-        neighbors.append((x - 1, y))
-    if x < grid_size - 1:
-        neighbors.append((x + 1, y))
-    if y > 0:
-        neighbors.append((x, y - 1))
-    if y < grid_size - 1:
-        neighbors.append((x, y + 1))
-    return neighbors
+    steps = [MOVES[action] for action in (UP, DOWN, LEFT, RIGHT)]
+    return [(x + dx, y + dy) for dx, dy in steps if on_grid(x + dx, y + dy, grid_size)]
 
 
 def split_evenly(grid: np.ndarray, pos) -> np.ndarray:
@@ -53,10 +50,10 @@ class ResourceAllocationEnv(gym.Env):
     Observation channel 0: resources in fair shares (1.0 = exactly its share); channel 1: the agent.
     Reward "balance": minus the share of all resources still in the wrong school, every step, minus
     `step_cost` (default 0) so that late, near-balanced steps still cost something.
-    Reward "legacy": +1 per redistribution, helpful or not, 0 for a move into the edge.
+    Reward "per_redistribution": +1 per redistribution, helpful or not, 0 for a move into the edge.
     """
 
-    metadata = {"render_modes": ["human", "ansi", "rgb_array"], "render_fps": 5}
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 5}
 
     def __init__(
         self,
@@ -65,20 +62,14 @@ class ResourceAllocationEnv(gym.Env):
         threshold: int = 1,
         max_steps: int = 500,
         reward_mode: str = "balance",
-        render_mode: Optional[str] = None,
+        render_mode: str | None = None,
         step_cost: float = 0.0,
     ):
         super().__init__()
-        if grid_size < 2:
-            raise ValueError("grid_size must be at least 2")
-        if resources < 0:
-            raise ValueError("resources must be zero or more")
-        if reward_mode not in ("balance", "legacy"):
-            raise ValueError("reward_mode must be 'balance' or 'legacy'")
-        if step_cost < 0:
-            raise ValueError("step_cost must be zero or more")
-        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
-            raise ValueError(f"render_mode must be one of {self.metadata['render_modes']}")
+        if resources < 1:
+            raise ValueError("resources must be at least 1")
+        if reward_mode not in REWARD_MODES:
+            raise ValueError(f"reward_mode must be one of {REWARD_MODES}")
 
         self.grid_size = grid_size
         self.resources = resources
@@ -88,7 +79,8 @@ class ResourceAllocationEnv(gym.Env):
         self.step_cost = float(step_cost)
         self.render_mode = render_mode
 
-        self.action_space = spaces.Discrete(5)
+        self.action_space = spaces.Discrete(len(MOVES))
+        # A school can hold at most every resource, i.e. grid_size**2 fair shares
         self.observation_space = spaces.Box(
             low=0.0,
             high=float(self.grid_size**2),
@@ -96,31 +88,19 @@ class ResourceAllocationEnv(gym.Env):
             dtype=np.float32,
         )
 
-        self.state: Optional[np.ndarray] = None
-        self.agent_pos: Optional[list[int]] = None
-        self.steps = 0
-        self.redistributed = False
-        self._total = resources
-
-    def reset(self, *, seed: Optional[int] = None, options: Optional[dict[str, Any]] = None):
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         """options: "state" sets the starting grid, "agent_pos" the starting position."""
         super().reset(seed=seed)
         options = options or {}
         rng = self.np_random
 
         if "state" in options:
-            state = np.asarray(options["state"], dtype=np.int64)
-            if state.shape != (self.grid_size, self.grid_size) or state.min() < 0:
-                raise ValueError("options['state'] must be a non-negative grid of shape (grid_size, grid_size)")
-            self.state = state.copy()
+            self.state = np.array(options["state"], dtype=np.int64)
         else:
             self.state = self._random_start(rng)
 
         if "agent_pos" in options:
-            x, y = (int(v) for v in options["agent_pos"])
-            if not (0 <= x < self.grid_size and 0 <= y < self.grid_size):
-                raise ValueError("options['agent_pos'] is outside the grid")
-            self.agent_pos = [x, y]
+            self.agent_pos = [int(v) for v in options["agent_pos"]]
         else:
             # Drawn after the grid; changing the order of draws changes every seeded start
             row = int(rng.integers(self.grid_size))
@@ -128,11 +108,8 @@ class ResourceAllocationEnv(gym.Env):
             self.agent_pos = [row, col]
         self.steps = 0
         self.redistributed = False
-        # Total used to scale observations to fair shares; equals `resources` unless options["state"] was given.
+        # Scales observations to fair shares; differs from `resources` when options["state"] is given
         self._total = int(self.state.sum())
-
-        if self.render_mode == "human":
-            self.render()
         return self._get_obs(), self._get_info()
 
     def _random_start(self, rng: np.random.Generator) -> np.ndarray:
@@ -159,97 +136,46 @@ class ResourceAllocationEnv(gym.Env):
         return state
 
     def step(self, action):
-        if self.state is None:
-            raise RuntimeError("Call reset() before step()")
-        if not self.action_space.contains(action):
-            raise ValueError(f"Invalid action {action!r}")
-        action = int(action)
-
         self.steps += 1
-        x, y = self.agent_pos
-        self.redistributed = True
+        dx, dy = MOVES[action]
+        x, y = self.agent_pos[0] + dx, self.agent_pos[1] + dy
+        # A move into the edge of the grid changes nothing
+        self.redistributed = on_grid(x, y, self.grid_size)
+        if self.redistributed:
+            self.agent_pos = [x, y]
+            self.state = split_evenly(self.state, self.agent_pos)
 
-        if action == UP and x > 0:
-            self.agent_pos[0] -= 1
-            self._redistribute_resources()
-        elif action == DOWN and x < self.grid_size - 1:
-            self.agent_pos[0] += 1
-            self._redistribute_resources()
-        elif action == LEFT and y > 0:
-            self.agent_pos[1] -= 1
-            self._redistribute_resources()
-        elif action == RIGHT and y < self.grid_size - 1:
-            self.agent_pos[1] += 1
-            self._redistribute_resources()
-        elif action == REDISTRIBUTE:
-            self._redistribute_resources()
+        terminated = self._balanced()
+        truncated = not terminated and self.steps >= self.max_steps
+
+        if self.reward_mode == "per_redistribution":
+            reward = float(self.redistributed)
         else:
-            # A move into the edge of the grid: nothing happens
-            self.redistributed = False
-
-        terminated = bool(self._check_equitable_distribution())
-        truncated = bool(not terminated and self.steps >= self.max_steps)
-
-        if self.reward_mode == "legacy":
-            reward = 1.0 if self.redistributed else 0.0
-        else:
-            reward = 0.0
-            if self._total > 0:
-                reward = -self._imbalance() / self._total
-            reward -= self.step_cost
-
-        if self.render_mode == "human":
-            self.render()
+            reward = -imbalance(self.state) / self._total - self.step_cost
         return self._get_obs(), reward, terminated, truncated, self._get_info()
 
-    def _redistribute_resources(self) -> None:
-        self.state = split_evenly(self.state, self.agent_pos)
-
-    def _check_equitable_distribution(self) -> bool:
-        max_resources = np.max(self.state)
-        min_resources = np.min(self.state)
-        return max_resources - min_resources <= self.threshold
-
-    def _imbalance(self) -> float:
-        return imbalance(self.state)
+    def _balanced(self) -> bool:
+        return bool(np.ptp(self.state) <= self.threshold)
 
     def _get_obs(self) -> np.ndarray:
         obs = np.zeros(self.observation_space.shape, dtype=np.float32)
-        # A school can hold at most every resource, i.e. grid_size**2 fair shares
-        if self._total > 0:
-            obs[0] = self.state * (self.grid_size**2 / float(self._total))
+        obs[0] = self.state * (self.grid_size**2 / self._total)
         obs[1, self.agent_pos[0], self.agent_pos[1]] = 1.0
         return obs
 
     def _get_info(self) -> dict[str, Any]:
         return {
             "steps": self.steps,
-            "imbalance": self._imbalance(),
+            "imbalance": imbalance(self.state),
             "std": float(self.state.std()),
             "agent_pos": tuple(self.agent_pos),
-            "balanced": bool(self._check_equitable_distribution()),
+            "balanced": self._balanced(),
             "redistributed": self.redistributed,
         }
 
     def render(self):
-        if self.render_mode is None:
-            gym.logger.warn("render() called without a render_mode; pass render_mode when creating the env")
-            return None
         if self.render_mode == "rgb_array":
             return self._render_frame()
-
-        x, y = self.agent_pos
-        lines = []
-        for row in range(self.grid_size):
-            cells = []
-            for col in range(self.grid_size):
-                value = int(self.state[row, col])
-                cells.append(f"[{value:2}]" if (row, col) == (x, y) else f" {value:2} ")
-            lines.append("".join(cells))
-        text = "\n".join(lines)
-        if self.render_mode == "ansi":
-            return text
-        print(f"\033c{text}\nstep {self.steps}  imbalance {self._imbalance():.1f}", flush=True)
         return None
 
     def _render_frame(self, cell: int = 48) -> np.ndarray:
@@ -258,7 +184,6 @@ class ResourceAllocationEnv(gym.Env):
         size = self.grid_size * cell
         image = Image.new("RGB", (size, size + 28), (250, 250, 248))
         draw = ImageDraw.Draw(image)
-        # The size argument needs Pillow 10.1, the minimum in requirements.txt
         font = ImageFont.load_default(size=16)
 
         fair_share = self.state.mean()
@@ -278,6 +203,6 @@ class ResourceAllocationEnv(gym.Env):
         x, y = self.agent_pos
         agent_box = (y * cell + 1, x * cell + 1, (y + 1) * cell - 3, (x + 1) * cell - 3)
         draw.rectangle(agent_box, outline=(17, 17, 17), width=4)
-        status = "balanced" if self._check_equitable_distribution() else f"imbalance {self._imbalance():.0f}"
+        status = "balanced" if self._balanced() else f"imbalance {imbalance(self.state):.0f}"
         draw.text((6, size + 6), f"step {self.steps}   {status}", fill=(30, 30, 30), font=font)
         return np.asarray(image)

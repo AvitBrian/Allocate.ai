@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 
@@ -51,12 +52,12 @@ DEFAULT_SEEDS = {"dqn": [0, 1, 2], "ppo": [0, 1, 2, 3, 4]}
 
 
 def _algorithm_class(algo: str):
+    import torch
     from stable_baselines3 import DQN, PPO
 
-    classes = {"dqn": DQN, "ppo": PPO}
-    if algo not in classes:
-        raise ValueError(f"algo must be one of {sorted(classes)}")
-    return classes[algo]
+    # One thread, so training and evaluation give the same numbers on every run
+    torch.set_num_threads(1)
+    return {"dqn": DQN, "ppo": PPO}[algo]
 
 
 def build_agent(algo: str, env: ResourceAllocationEnv, seed: int):
@@ -67,13 +68,11 @@ def build_agent(algo: str, env: ResourceAllocationEnv, seed: int):
     return algorithm("MlpPolicy", training_env, seed=seed, verbose=0, device="cpu", **HYPERPARAMS[algo])
 
 
-def load_agent(path, algo: Optional[str] = None):
+def load_agent(path, algo: str | None = None):
+    """`algo` defaults to the one selected in the metrics.json next to `path`."""
     path = Path(path)
     if algo is None:
-        metrics = path.parent / "metrics.json"
-        if not metrics.exists():
-            raise ValueError(f"No metrics.json next to {path}; pass algo='dqn' or algo='ppo'")
-        algo = json.loads(metrics.read_text())["selected"]["algo"]
+        algo = json.loads((path.parent / "metrics.json").read_text())["selected"]["algo"]
     # Schedules are pickled Python functions that may not load on another Python version.
     # They are only needed to continue training, so replace them with constants.
     custom_objects = {
@@ -125,9 +124,6 @@ def train_run(algo: str, seed: int, timesteps: int, eval_freq: int, runs_dir: Pa
               step_cost: float = 0.0) -> dict[str, Any]:
     """`step_cost` only shapes training: validation and test always use the default reward,
     so runs with different costs compare fairly."""
-    import torch
-
-    torch.set_num_threads(1)
     run_dir = Path(runs_dir) / f"{algo}_seed{seed}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -197,14 +193,15 @@ def _algorithm_summary(algo: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
         "test_steps": _test_stats(runs, "steps_mean"),
         "test_final_gini": _test_stats(runs, "final_gini_mean"),
         "test_final_share_below": _test_stats(runs, "final_share_below_mean"),
-        "test_legacy_return": _test_stats(runs, "legacy_return_mean"),
+        "test_redistributions": _test_stats(runs, "redistributions_mean"),
         "runs": run_records,
         "curves": {str(r["seed"]): r["curve"] for r in runs},
     }
 
 
-def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
-    runs_dir, artifacts_dir = Path(runs_dir), Path(artifacts_dir)
+def summarise_runs(runs_dir: Path) -> dict[str, Any]:
+    """Pick the run with the best validation return and write its model.zip and metrics.json to `runs_dir`."""
+    runs_dir = Path(runs_dir)
     summaries = [json.loads(p.read_text()) for p in sorted(runs_dir.glob("*/summary.json"))]
     if not summaries:
         raise FileNotFoundError(f"No finished runs in {runs_dir}")
@@ -218,13 +215,12 @@ def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
     # Model selection uses validation episodes only; test episodes are reported, never used to choose
     chosen = max(summaries, key=lambda s: s["validation_return"])
     chosen_dir = runs_dir / f"{chosen['algo']}_seed{chosen['seed']}"
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(chosen_dir / "best_model.zip", artifacts_dir / "model.zip")
+    shutil.copyfile(chosen_dir / "best_model.zip", runs_dir / "model.zip")
 
     environment = {
         **_environment_settings(),
         "train_max_steps": TRAIN_MAX_STEPS,
-        "train_step_cost": chosen.get("step_cost", 0.0),
+        "train_step_cost": chosen["step_cost"],
         "agent_observation": "agent-centred window (allocate/wrappers.py)",
     }
     selected = {
@@ -241,7 +237,34 @@ def summarise_runs(runs_dir: Path, artifacts_dir: Path) -> dict[str, Any]:
         "selected": selected,
         "algorithms": per_algo,
     }
-    (artifacts_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    (runs_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
     logger.info("Selected %s seed %d (validation return %.2f) -> %s", chosen["algo"], chosen["seed"],
-                chosen["validation_return"], artifacts_dir / "model.zip")
+                chosen["validation_return"], runs_dir / "model.zip")
     return metrics
+
+
+def export_ppo(model_path: Path, path: Path) -> None:
+    """Write the PPO actor's layers as docs/allocate.js reads them: float32 weights in base64, tanh between layers."""
+    import torch
+
+    model = load_agent(model_path, "ppo").model
+    actor = model.policy.mlp_extractor.policy_net
+    layers = [m for m in actor if isinstance(m, torch.nn.Linear)] + [model.policy.action_net]
+
+    def tensor(t) -> dict[str, Any]:
+        data = t.detach().numpy().astype("<f4").tobytes()
+        return {"shape": list(t.shape), "data": base64.b64encode(data).decode("ascii")}
+
+    spec = {"layers": [{"weight": tensor(layer.weight), "bias": tensor(layer.bias)} for layer in layers]}
+    path.write_text(json.dumps(spec, separators=(",", ":")))
+
+
+def export_test_grids(path: Path) -> None:
+    """Write the starting grid and agent position of every test seed, so the browser runs the same episodes."""
+    env = ResourceAllocationEnv()
+    grids = []
+    for seed in TEST_SEEDS:
+        env.reset(seed=seed)
+        grids.append({"seed": seed, "grid": env.state.ravel().tolist(), "agent": env.agent_pos})
+    data = {"seeds": [TEST_SEEDS[0], TEST_SEEDS[-1]], "grids": grids}
+    path.write_text(json.dumps(data, separators=(",", ":")))

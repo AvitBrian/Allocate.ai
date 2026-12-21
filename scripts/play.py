@@ -9,22 +9,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 from pathlib import Path
-from typing import Optional
 
-os.environ.setdefault("OMP_NUM_THREADS", "1")
+import numpy as np
+
+from allocate.baselines import EvenSplitPolicy, NeediestFirstPolicy, RandomPolicy
+from allocate.env import ResourceAllocationEnv
+from allocate.evaluation import gini, rollout
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-import numpy as np  # noqa: E402
-
-from allocate.baselines import EvenSplitPolicy, NeediestFirstPolicy, RandomPolicy  # noqa: E402
-from allocate.env import ResourceAllocationEnv  # noqa: E402
-from allocate.evaluation import gini  # noqa: E402
-
 POLICIES = {
     "agent": "the trained PPO agent (25-school grids only)",
     "neediest-first": "hand-written: takes the move that lowers the imbalance most",
@@ -44,7 +39,6 @@ def parse_args():
     parser.add_argument("--display", choices=["terminal", "matplotlib"], default="terminal")
     parser.add_argument("--seed", type=int, default=None, help="seed for the first starting grid")
     parser.add_argument("--delay", type=float, default=0.15, help="seconds between steps")
-    parser.set_defaults(own=None)
     return parser.parse_args()
 
 
@@ -61,9 +55,11 @@ def ask(question, default, cast=int, valid=lambda value: True):
         print("  That isn't a valid answer, try again.")
 
 
-def fill_in(args, previous=None):
+def fill_in(args, previous=None) -> tuple[np.ndarray, tuple[int, int]] | None:
+    """Asks for every setting not given as a flag; returns the user's own starting grid and position, if any."""
     previous = previous or {}
     prompt = sys.stdin.isatty()
+    own = None
     if prompt and args.policy is None:
         print("Policies you can use:")
         for name, about in POLICIES.items():
@@ -76,18 +72,19 @@ def fill_in(args, previous=None):
     if args.resources is None and prompt:
         start = ask("Start from a random grid or your own", "random", str, lambda v: v in ("random", "own"))
         if start == "own":
-            args.own = ask_grid(args.grid_size)
-            args.resources = int(args.own[0].sum())
+            own = ask_grid(args.grid_size)
+            args.resources = int(own[0].sum())
     if args.resources is None:
         question, default = f"Resources to share between the {schools} schools", 2 * schools
-        args.resources = ask(question, default, valid=lambda v: v >= 0) if prompt else default
+        args.resources = ask(question, default, valid=lambda v: v >= 1) if prompt else default
     if args.policy is None:
         default = previous.get("policy", "agent")
         args.policy = ask("Policy", default, str, lambda v: v in POLICIES) if prompt else default
+    return own
 
 
 def whole_numbers(count: int):
-    def parse(text: str) -> Optional[list[int]]:
+    def parse(text: str) -> list[int] | None:
         words = text.split()
         if len(words) != count:
             return None
@@ -122,18 +119,19 @@ def agent_available(args) -> bool:
     return args.model.exists() and args.grid_size == 5
 
 
-def make_policy(name, args, quiet=False):
-    if name == "agent":
-        if agent_available(args):
-            from allocate.training import load_agent
+def policy_to_run(args) -> tuple[str, str]:
+    """The policy that runs, and a note when the neediest-first rule stands in for the agent."""
+    if args.policy != "agent" or agent_available(args):
+        return args.policy, ""
+    reason = "only knows 25-school grids" if args.grid_size != 5 else f"isn't at {args.model}"
+    return "neediest-first", f" (the trained agent {reason})"
 
-            return load_agent(args.model)
-        if not quiet:
-            reason = "only knows 25-school grids" if args.grid_size != 5 else f"isn't at {args.model}"
-            print(f"The trained agent {reason}, so the neediest-first rule takes its place.")
-            time.sleep(1.5)
-            args.policy = "neediest-first"
-        name = "neediest-first"
+
+def make_policy(name, args):
+    if name == "agent":
+        from allocate.training import load_agent
+
+        return load_agent(args.model)
     if name == "neediest-first":
         return NeediestFirstPolicy(args.grid_size, args.resources)
     if name == "even-split":
@@ -186,65 +184,58 @@ def draw(env, title: str) -> None:
     )
 
 
-def run(args, policy, seed, live: bool):
+def run(args, name, note, policy, seed, own):
     render_mode = "rgb_array" if args.display == "matplotlib" else None
     env = ResourceAllocationEnv(**settings(args), render_mode=render_mode)
-    if args.own:
-        own_grid, own_pos = args.own
-        obs, _ = env.reset(options={"state": own_grid, "agent_pos": own_pos})
+    if own:
+        obs, _ = env.reset(options={"state": own[0], "agent_pos": own[1]})
     else:
         obs, _ = env.reset(seed=seed)
     start, start_pos = env.state.copy(), tuple(env.agent_pos)
     title = (
-        f"{BOLD}Allocate.ai{RESET}  {args.policy} sharing {args.resources} units between "
+        f"{BOLD}Allocate.ai{RESET}  {name}{note} sharing {args.resources} units between "
         f"{env.grid_size**2} schools (fair share {args.resources / env.grid_size**2:.1f} each)"
     )
     image = None
-    if live and args.display == "matplotlib":
+    if args.display == "matplotlib":
         import matplotlib.pyplot as plt
 
         plt.ion()
         _, axis = plt.subplots()
         axis.set_axis_off()
         image = axis.imshow(env.render())
-    terminated = truncated = False
+
+    def show():
+        draw(env, title)
+        if image is not None:
+            image.set_data(env.render())
+            plt.pause(0.001)
+
+    show()
+    balanced = False
     try:
-        while not (terminated or truncated):
-            if live:
-                draw(env, title)
-                if image is not None:
-                    image.set_data(env.render())
-                    plt.pause(0.001)
-                time.sleep(args.delay)
-            action, _ = policy.predict(obs, deterministic=True)
-            obs, _, terminated, truncated, _ = env.step(int(action))
+        for _, info in rollout(env, policy, obs):
+            balanced = info["balanced"]
+            time.sleep(args.delay)
+            show()
     except KeyboardInterrupt:
         pass
-    if live:
-        draw(env, title)
-    return start, start_pos, env.state.copy(), env.steps, terminated
+    return start, start_pos, env.state.copy(), env.steps, balanced
 
 
-def replay_all(args, start, start_pos) -> list[tuple[str, int, bool]]:
+def replay_all(args, name, start, start_pos) -> list[tuple[str, int, bool]]:
     results = []
-    for name in POLICIES:
-        if name == args.policy:
+    for other in POLICIES:
+        if other == name or (other == "agent" and not agent_available(args)):
             continue
-        if name == "agent" and not agent_available(args):
-            continue
-        policy = make_policy(name, args, quiet=True)
-        policy.reset()
         env = ResourceAllocationEnv(**settings(args))
         obs, _ = env.reset(options={"state": start, "agent_pos": start_pos})
-        terminated = truncated = False
-        while not (terminated or truncated):
-            action, _ = policy.predict(obs, deterministic=True)
-            obs, _, terminated, truncated, _ = env.step(int(action))
-        results.append((name, env.steps, terminated))
+        *_, (_, info) = rollout(env, make_policy(other, args), obs)
+        results.append((other, info["steps"], info["balanced"]))
     return results
 
 
-def summary(args, start, end, steps, balanced, others) -> str:
+def summary(name, start, end, steps, balanced, others) -> str:
     before, after = describe(start), describe(end)
     head = f"Balanced in {steps} steps." if balanced else f"Not balanced after {steps} steps."
     rows = [
@@ -257,33 +248,32 @@ def summary(args, start, end, steps, balanced, others) -> str:
     lines = [f"\n{BOLD}{head}{RESET}\n", f"{'':<30}{'Start':>8}{'End':>8}"]
     lines += [f"{label:<30}{fmt.format(before[key]):>8}{fmt.format(after[key]):>8}" for label, key, fmt in rows]
     lines.append(f"\n{BOLD}The same starting grid with every policy{RESET}")
-    for name, n_steps, ok in sorted(others, key=lambda r: (not r[2], r[1])):
+    for other, n_steps, ok in sorted(others, key=lambda r: (not r[2], r[1])):
         result = f"balanced in {n_steps} steps" if ok else f"not balanced in {n_steps} steps"
-        mark = "  <- this run" if name == args.policy else ""
-        lines.append(f"  {name:<15} {result}{mark}")
+        mark = "  <- this run" if other == name else ""
+        lines.append(f"  {other:<15} {result}{mark}")
     return "\n".join(lines)
 
 
 def main() -> None:
     args = parse_args()
     seed = args.seed
+    own = fill_in(args)
     while True:
-        fill_in(args)
-        policy = make_policy(args.policy, args)
-        policy.reset()
-        start, start_pos, end, steps, balanced = run(args, policy, seed, live=True)
-        others = replay_all(args, start, start_pos) + [(args.policy, steps, balanced)]
-        print(summary(args, start, end, steps, balanced, others))
+        name, note = policy_to_run(args)
+        start, start_pos, end, steps, balanced = run(args, name, note, make_policy(name, args), seed, own)
+        others = replay_all(args, name, start, start_pos) + [(name, steps, balanced)]
+        print(summary(name, start, end, steps, balanced, others))
         if not sys.stdin.isatty():
             return
-        again = "run your grid again" if args.own else "new grid"
+        again = "run your grid again" if own else "new grid"
         choice = input(f"\nEnter: {again}   s: change settings   q: quit  > ").strip().lower()
         if choice == "q":
             return
         if choice == "s":
             previous = {"grid_size": args.grid_size, "policy": args.policy}
-            args.grid_size = args.resources = args.policy = args.own = None
-            fill_in(args, previous)
+            args.grid_size = args.resources = args.policy = None
+            own = fill_in(args, previous)
         seed = None
 
 
