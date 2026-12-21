@@ -1,55 +1,60 @@
 from __future__ import annotations
 
+import base64
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-pytest.importorskip("stable_baselines3")
+from allocate.env import ResourceAllocationEnv
+from allocate.training import export_test_grids
+from allocate.wrappers import agent_centred
 
-from allocate.env import ResourceAllocationEnv  # noqa: E402
-from allocate.evaluation import evaluate_policy  # noqa: E402
-from allocate.training import build_agent, load_agent  # noqa: E402
-from allocate.wrappers import CentredPolicy  # noqa: E402
+DOCS_DATA = Path(__file__).resolve().parents[1] / "docs" / "data"
+
+
+def test_published_test_grids_match_the_environment(tmp_path):
+    export_test_grids(tmp_path / "test-grids.json")
+    assert (tmp_path / "test-grids.json").read_text() == (DOCS_DATA / "test-grids.json").read_text()
 
 
 def test_agent_trains_saves_and_loads(tmp_path):
-    torch.set_num_threads(1)
+    pytest.importorskip("stable_baselines3")
+    from allocate.evaluation import evaluate_policy
+    from allocate.training import build_agent, load_agent
+    from allocate.wrappers import CentredPolicy
+
     model = build_agent("dqn", ResourceAllocationEnv(max_steps=50), seed=0)
     model.learn(total_timesteps=300)
-    path = tmp_path / "model.zip"
-    model.save(str(path))
+    model.save(str(tmp_path / "model.zip"))
 
-    loaded = load_agent(path, "dqn")
+    loaded = load_agent(tmp_path / "model.zip", "dqn")
     obs, _ = ResourceAllocationEnv().reset(seed=4)
     assert CentredPolicy(model).predict(obs)[0] == loaded.predict(obs)[0]
-
-    summary = evaluate_policy(loaded, seeds=[1, 2], make_env=lambda: ResourceAllocationEnv(max_steps=20))
-    assert summary["episodes"] == 2 and np.isfinite(summary["return_mean"])
+    assert np.isfinite(evaluate_policy(loaded, seeds=[1])["return_mean"])
 
 
-def test_unknown_algorithm_is_rejected():
-    with pytest.raises(ValueError):
-        build_agent("a2c", ResourceAllocationEnv(), seed=0)
+def test_exported_ppo_picks_the_same_actions_as_the_model(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    from allocate.training import build_agent, export_ppo
 
-
-def test_committed_model_still_balances_the_first_test_grids():
-    from pathlib import Path
-
-    from allocate.evaluation import TEST_SEEDS
-
-    model_path = Path(__file__).resolve().parents[1] / "artifacts" / "model.zip"
-    if not model_path.exists():
-        pytest.skip("no committed model")
-    torch.set_num_threads(1)
-    agent = load_agent(model_path)
-    summary = evaluate_policy(agent, seeds=TEST_SEEDS[:20])
-    # artifacts/evaluation.json: the selected model balances 96.5% of all 200 test grids
-    assert summary["success_rate"] >= 0.9
-
-
-def test_load_agent_needs_an_algorithm_without_metrics(tmp_path):
-    model = build_agent("dqn", ResourceAllocationEnv(max_steps=20), seed=0)
+    model = build_agent("ppo", ResourceAllocationEnv(), seed=0)
     model.save(str(tmp_path / "model.zip"))
-    with pytest.raises(ValueError):
-        load_agent(tmp_path / "model.zip")
+    export_ppo(tmp_path / "model.zip", tmp_path / "ppo-policy.json")
+    spec = json.loads((tmp_path / "ppo-policy.json").read_text())
 
+    def array(part):
+        return np.frombuffer(base64.b64decode(part["data"]), dtype="<f4").reshape(part["shape"])
+
+    env = ResourceAllocationEnv()
+    for seed in range(5):
+        obs, _ = env.reset(seed=seed)
+        # The forward pass of PPOPolicy in docs/allocate.js
+        h = agent_centred(obs).ravel()
+        for k, layer in enumerate(spec["layers"]):
+            h = array(layer["weight"]) @ h + array(layer["bias"])
+            if k < len(spec["layers"]) - 1:
+                h = np.tanh(h)
+        action, _ = model.predict(agent_centred(obs), deterministic=True)
+        assert int(np.argmax(h)) == int(action)

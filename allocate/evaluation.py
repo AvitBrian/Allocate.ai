@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any, Callable
+from collections.abc import Iterable, Iterator
+from typing import Any
 
 import numpy as np
 
@@ -17,12 +17,9 @@ TEST_SEEDS = list(range(100_000, 100_200))
 def gini(values: np.ndarray) -> float:
     """0 = perfectly equal, 1 = one school has everything."""
     x = np.sort(np.asarray(values, dtype=np.float64).ravel())
-    total = x.sum()
-    if total == 0:
-        return 0.0
     n = x.size
     index = np.arange(1, n + 1)
-    return float((2 * index - n - 1).dot(x) / (n * total))
+    return float((2 * index - n - 1).dot(x) / (n * x.sum()))
 
 
 def grid_outcome(state: np.ndarray) -> dict[str, float]:
@@ -35,26 +32,32 @@ def grid_outcome(state: np.ndarray) -> dict[str, float]:
     }
 
 
-def run_episode(env: ResourceAllocationEnv, policy, seed: int) -> dict[str, Any]:
-    """Also tallies the legacy reward over the same trajectory, to show how it ranks the same behaviour."""
+def rollout(env: ResourceAllocationEnv, policy, obs: np.ndarray) -> Iterator[tuple[float, dict[str, Any]]]:
+    """Let `policy` act from `obs` until the episode ends, yielding each step's reward and info."""
     policy.reset()
-    obs, _ = env.reset(seed=seed)
-    start = grid_outcome(env.state)
-    total_reward, legacy_reward, steps = 0.0, 0.0, 0
     terminated = truncated = False
     while not (terminated or truncated):
         action, _ = policy.predict(obs, deterministic=True)
         obs, reward, terminated, truncated, info = env.step(int(action))
+        yield reward, info
+
+
+def run_episode(env: ResourceAllocationEnv, policy, seed: int) -> dict[str, Any]:
+    """Also counts redistributions, the return under the "per_redistribution" reward, to compare how it ranks
+    the same behaviour."""
+    obs, _ = env.reset(seed=seed)
+    start = grid_outcome(env.state)
+    total_reward, redistributions = 0.0, 0
+    for reward, info in rollout(env, policy, obs):
         total_reward += reward
-        legacy_reward += 1.0 if info["redistributed"] else 0.0
-        steps += 1
+        redistributions += info["redistributed"]
     end = grid_outcome(env.state)
     return {
         "seed": seed,
         "return": total_reward,
-        "legacy_return": legacy_reward,
-        "steps": steps,
-        "balanced": bool(terminated),
+        "redistributions": redistributions,
+        "steps": info["steps"],
+        "balanced": info["balanced"],
         "start_gini": start["gini"],
         "start_imbalance": start["imbalance"],
         **{f"final_{k}": v for k, v in end.items()},
@@ -72,7 +75,7 @@ def summarise(episodes: list[dict[str, Any]]) -> dict[str, float]:
         "episodes": len(episodes),
         "return_mean": float(column("return").mean()),
         "return_std": float(column("return").std()),
-        "legacy_return_mean": float(column("legacy_return").mean()),
+        "redistributions_mean": float(column("redistributions").mean()),
         "success_rate": float(balanced.mean()),
         "steps_mean": float(steps.mean()),
         "steps_to_balance_median": steps_to_balance_median,
@@ -84,16 +87,8 @@ def summarise(episodes: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
-def evaluate_policy(
-    policy,
-    seeds: Iterable[int] = TEST_SEEDS,
-    make_env: Callable[[], ResourceAllocationEnv] = ResourceAllocationEnv,
-    keep_episodes: bool = False,
-) -> dict[str, Any]:
-    env = make_env()
+def evaluate_policy(policy, seeds: Iterable[int] = TEST_SEEDS) -> dict[str, Any]:
+    env = ResourceAllocationEnv()
     episodes = [run_episode(env, policy, seed) for seed in seeds]
     env.close()
-    result: dict[str, Any] = summarise(episodes)
-    if keep_episodes:
-        result["per_episode"] = episodes
-    return result
+    return summarise(episodes)

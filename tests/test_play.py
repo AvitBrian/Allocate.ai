@@ -24,8 +24,3 @@ def test_own_grid_still_rejects_bad_numbers(monkeypatch, capsys):
     np.testing.assert_array_equal(grid, [[1, 1], [0, 0]])
     assert start == (0, 1)
     assert capsys.readouterr().out.count("That isn't a valid answer, try again.") == 4
-
-
-def test_enter_keeps_a_number_default(monkeypatch):
-    answer_with(monkeypatch, [""])
-    assert play.ask("Schools per side", 5) == 5

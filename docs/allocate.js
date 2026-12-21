@@ -1,21 +1,19 @@
 // Port of allocate/env.py, allocate/baselines.py and allocate/wrappers.py.
 // Grids are flat arrays of N*N integers in row-major order; positions are [row, col].
-(function (root) {
+(function () {
   function create(N = 5, TOTAL = 50) {
     const THRESHOLD = 1, MAX_STEPS = 20 * N * N; // 500 for 25 schools, as in training
     const UP = 0, DOWN = 1, LEFT = 2, RIGHT = 3, REDISTRIBUTE = 4;
+    const MOVES = [[-1, 0], [1, 0], [0, -1], [0, 1], [0, 0]]; // indexed by action
 
-    function neighbours(x, y) {
-      const out = [];
-      if (x > 0) out.push([x - 1, y]);
-      if (x < N - 1) out.push([x + 1, y]);
-      if (y > 0) out.push([x, y - 1]);
-      if (y < N - 1) out.push([x, y + 1]);
-      return out;
-    }
+    const onGrid = ([x, y]) => x >= 0 && x < N && y >= 0 && y < N;
+    const moved = ([x, y], action) => [x + MOVES[action][0], y + MOVES[action][1]];
+
+    // Up, down, left, right, in that order; splitEvenly relies on the order.
+    const neighbours = (pos) => [UP, DOWN, LEFT, RIGHT].map((action) => moved(pos, action)).filter(onGrid);
 
     function splitEvenly(grid, pos) {
-      const schools = [pos, ...neighbours(pos[0], pos[1])].map(([x, y]) => x * N + y);
+      const schools = [pos, ...neighbours(pos)].map(([x, y]) => x * N + y);
       const out = grid.slice();
       const sum = schools.reduce((s, i) => s + out[i], 0);
       const avg = Math.floor(sum / schools.length), rem = sum % schools.length;
@@ -42,9 +40,7 @@
     function gini(grid) {
       const x = grid.slice().sort((a, b) => a - b);
       const n = x.length;
-      const total = sum(x);
-      if (total === 0) return 0;
-      return x.reduce((s, v, i) => s + (2 * (i + 1) - n - 1) * v, 0) / (n * total);
+      return x.reduce((s, v, i) => s + (2 * (i + 1) - n - 1) * v, 0) / (n * sum(x));
     }
 
     class Env {
@@ -60,16 +56,14 @@
       }
       step(action) {
         this.steps += 1;
-        const [x, y] = this.agent;
-        const moves = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1], [x, y]];
-        const [nx, ny] = moves[action];
-        if (nx >= 0 && nx < N && ny >= 0 && ny < N) {
-          this.agent = [nx, ny];
+        const next = moved(this.agent, action);
+        if (onGrid(next)) {
+          this.agent = next;
           this.state = splitEvenly(this.state, this.agent);
         }
         this.terminated = balanced(this.state);
         const truncated = !this.terminated && this.steps >= MAX_STEPS;
-        const reward = this.total > 0 ? -imbalance(this.state) / this.total : 0;
+        const reward = -imbalance(this.state) / this.total;
         this.ret += reward;
         this.done = this.terminated || truncated;
         return reward;
@@ -108,16 +102,10 @@
 
     function greedyAction(grid, pos) {
       const before = spread(grid);
-      const moves = [
-        [pos[0] - 1, pos[1]], // UP
-        [pos[0] + 1, pos[1]], // DOWN
-        [pos[0], pos[1] - 1], // LEFT
-        [pos[0], pos[1] + 1], // RIGHT
-        pos, // REDISTRIBUTE
-      ];
       let bestAction = null, bestGain = 0;
-      moves.forEach((p, action) => {
-        if (p[0] < 0 || p[0] >= N || p[1] < 0 || p[1] >= N) return;
+      MOVES.forEach((_, action) => {
+        const p = moved(pos, action);
+        if (!onGrid(p)) return;
         const gain = before - spread(splitEvenly(grid, p));
         if (gain > bestGain) { bestAction = action; bestGain = gain; }
       });
@@ -163,7 +151,7 @@
     class RandomPolicy {
       constructor(rng = Math.random) { this.rng = rng; }
       reset() {}
-      act() { return Math.floor(this.rng() * 5); }
+      act() { return Math.floor(this.rng() * MOVES.length); }
     }
 
     // Agent-centred (2, 2N-1, 2N-1) window, flattened channel-first like torch's Flatten.
@@ -183,12 +171,7 @@
       return obs;
     }
 
-    function decode(b64) {
-      const bin = typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('binary');
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return new Float32Array(bytes.buffer);
-    }
+    const decode = (b64) => new Float32Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
 
     // Deterministic PPO actor: tanh MLP, then the action logits; argmax is model.predict(deterministic=True).
     class PPOPolicy {
@@ -265,10 +248,9 @@
       return { steps: env.steps, ret: env.ret, balanced: env.terminated, grid: env.state, agent: env.agent, actions };
     }
 
-    return { N, TOTAL, MAX_STEPS, UP, DOWN, LEFT, RIGHT, REDISTRIBUTE, splitEvenly, imbalance, balanced, gini,
-      Env, EvenSplit, NeediestFirst, RandomPolicy, PPOPolicy, agentCentred, rng, randomStart, rollout };
+    return { N, TOTAL, MAX_STEPS, UP, DOWN, LEFT, RIGHT, REDISTRIBUTE, neighbours, splitEvenly, imbalance, balanced,
+      gini, Env, EvenSplit, NeediestFirst, RandomPolicy, PPOPolicy, agentCentred, rng, randomStart, rollout };
   }
 
-  const api = Object.assign(create(), { create });
-  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Allocate = api;
-})(this);
+  window.Allocate = Object.assign(create(), { create });
+})();

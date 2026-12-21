@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 import numpy as np
 
-from allocate.env import DOWN, LEFT, REDISTRIBUTE, RIGHT, UP, split_evenly
+from allocate.env import DOWN, LEFT, MOVES, REDISTRIBUTE, RIGHT, UP, on_grid, split_evenly
 
 
 def _decode(obs: np.ndarray, resources: int) -> tuple[np.ndarray, tuple[int, int]]:
@@ -29,14 +27,14 @@ def _step_towards(pos: tuple[int, int], target: tuple[int, int]) -> int:
 class RandomPolicy:
     name = "random"
 
-    def __init__(self, seed: Optional[int] = None):
+    def __init__(self, seed: int | None = None):
         self.rng = np.random.default_rng(seed)
 
     def reset(self) -> None:
         pass
 
     def predict(self, obs, deterministic: bool = True):
-        return int(self.rng.integers(5)), None
+        return int(self.rng.integers(len(MOVES))), None
 
 
 class EvenSplitPolicy:
@@ -93,20 +91,14 @@ class NeediestFirstPolicy:
         candidates = [tuple(int(v) for v in c) for c in np.argwhere(counts == value)]
         return min(candidates, key=lambda c: (abs(c[0] - pos[0]) + abs(c[1] - pos[1]), c))
 
-    def _best_action(self, counts: np.ndarray, pos: tuple[int, int]) -> Optional[int]:
+    def _best_action(self, counts: np.ndarray, pos: tuple[int, int]) -> int | None:
         before = _spread(counts)
-        moves = {
-            UP: (pos[0] - 1, pos[1]),
-            DOWN: (pos[0] + 1, pos[1]),
-            LEFT: (pos[0], pos[1] - 1),
-            RIGHT: (pos[0], pos[1] + 1),
-            REDISTRIBUTE: pos,
-        }
         best_action, best_gain = None, 0
-        for action, new_pos in moves.items():
-            if not (0 <= new_pos[0] < self.grid_size and 0 <= new_pos[1] < self.grid_size):
+        for action, (dx, dy) in MOVES.items():
+            x, y = pos[0] + dx, pos[1] + dy
+            if not on_grid(x, y, self.grid_size):
                 continue
-            gain = before - _spread(split_evenly(counts, new_pos))
+            gain = before - _spread(split_evenly(counts, (x, y)))
             if gain > best_gain:
                 best_action, best_gain = action, gain
         return best_action
